@@ -466,7 +466,9 @@ func (s *Service) startModelCatalogUpdaters(ctx context.Context) {
 		proxyURL = cfg.ProxyURL
 	}
 	executor.StartXAIVersionUpdater(ctx, proxyURL)
-	sdkAuth.StartAntigravityVersionUpdaterWithProxyProvider(ctx, s.currentProxyURL)
+	// Pinned personal build: never fetch the latest Antigravity Hub version remotely;
+	// Antigravity requests report the pinned fallback version and its changelist.
+	log.Info("auto-update disabled (pinned build): antigravity version updater not started")
 }
 
 func (s *Service) currentProxyURL() string {
