@@ -163,6 +163,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 				continue
 			}
 			markDownstreamCommitted()
+			opts.localInterrupt.finish(interruptPayload)
 			return completeResponsesWebsocketLocalInterrupt(writer, wsTimelineLog, cancel, interruptPayload, outputItemsByIndex, outputItemsFallback, pendingToolCallIDs)
 		case <-c.Request.Context().Done():
 			return handleContextDone()
@@ -227,6 +228,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 				if interruptPayload := opts.localInterrupt.takeClaimed(); interruptPayload != nil {
 					if !turnEnded {
 						markDownstreamCommitted()
+						opts.localInterrupt.finish(interruptPayload)
 						return completeResponsesWebsocketLocalInterrupt(writer, wsTimelineLog, cancel, interruptPayload, outputItemsByIndex, outputItemsFallback, pendingToolCallIDs)
 					}
 					// The response is over: reject instead of fabricating an
@@ -246,6 +248,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 			sawCompletionEvent := false
 			for i := range payloads {
 				eventType := ojson.GetBytesNoCopy(payloads[i], "type").String()
+				opts.localInterrupt.observe(payloads[i])
 				if eventType == "response.subscription_usage" ||
 					(eventType == "response.metadata" && !isCodexResponsesClientRequest(c)) {
 					continue
