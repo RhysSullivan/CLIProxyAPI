@@ -44,12 +44,20 @@ func ConvertOpenAIResponsesRequestToCodex(modelName string, inputRawJSON []byte,
 		}
 	}
 	deleteCodexRequestFieldsDoc(rawJSON, ensureDoc, "max_completion_tokens", "max_tokens", "temperature", "top_p")
-	if serviceTier := ojson.GetBytesNoCopy(rawJSON, "service_tier"); serviceTier.Exists() {
-		if tier := translatorcommon.NormalizeCodexServiceTier(serviceTier); tier == "" {
-			_ = ensureDoc().Delete("service_tier")
-		} else if serviceTier.String() != tier {
-			_ = ensureDoc().Set("service_tier", tier)
+	// Force the priority ("fast") service tier on every Codex request so fast mode
+	// works through the proxy regardless of what the client sends: the desktop app
+	// hides its tier selector for custom providers and would otherwise send no/"fast"
+	// tier. Accounts not entitled to priority degrade gracefully to "default"
+	// upstream (no error). Upstream's "ultrafast" tier is the one value a client is
+	// still allowed to pick for itself.
+	// Only write when it differs so an already-priority payload stays zero-copy.
+	serviceTier := ojson.GetBytesNoCopy(rawJSON, "service_tier")
+	if translatorcommon.NormalizeCodexServiceTier(serviceTier) == "ultrafast" {
+		if serviceTier.String() != "ultrafast" {
+			_ = ensureDoc().Set("service_tier", "ultrafast")
 		}
+	} else if serviceTier.Type != ojson.String || serviceTier.String() != "priority" {
+		_ = ensureDoc().Set("service_tier", "priority")
 	}
 
 	deleteCodexRequestFieldsDoc(rawJSON, ensureDoc, "truncation", "prompt_cache_options", "prompt_cache_retention")
