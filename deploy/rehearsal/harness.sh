@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Rehearsal harness for deploy-v8.0.77-rhys.1.sh. Throwaway units and files only.
+# Rehearsal harness for deploy-v8.1.20-rhys.1.sh. Throwaway units and files only.
 # Everything lives under $B (default /tmp/vpe-fx): run dirs $B/run-<name>,
 # engine units vpe-fx-engine-<name>, guard units vpe-rh-guard-run-<name>.
 set -uo pipefail
-SCRIPT="${VPE_SCRIPT:-/home/rhys/agent-workspace/.rifts/vibeproxy-engine/rhys-v8077/deploy/deploy-v8.0.77-rhys.1.sh}"
+SCRIPT="${VPE_SCRIPT:-/home/rhys/agent-workspace/.rifts/vibeproxy-engine/rhys-v8.1.20/deploy/deploy-v8.1.20-rhys.1.sh}"
 B="${VPE_FX_BASE:-/tmp/vpe-fx}"
 STUB=$B/stub
 UD="$HOME/.config/systemd/user"
@@ -15,18 +15,18 @@ setup() { # name candidate port [old-binary]
 	local n="$1" cand="$2" port="$3" oldb="${4:-old}" R="$B/run-$1"
 	mkdir -p "$R/live" "$R/cand" "$R/state"; chmod 700 "$R"
 	cp "$STUB/bin-$oldb" "$R/live/cli-proxy-api-plus"
-	cp "$STUB/bin-$cand" "$R/cand/cli-proxy-api-plus.v8.0.77-rhys.1"
+	cp "$STUB/bin-$cand" "$R/cand/cli-proxy-api-plus.v8.1.20-rhys.1"
 	printf 'api-keys:\n  - "rehearsal-fake-key"\nhost: 127.0.0.1\nport: %s\ndebug: false\n' "$port" >"$R/live/merged-config.yaml"
 	chmod 600 "$R/live/merged-config.yaml"
 	sha256sum "$R/live/merged-config.yaml" | cut -d' ' -f1 >"$R/config.sha0"
 	cat >"$R/rehearsal.conf" <<-EOF
 	unit=vpe-fx-engine-$n
 	port=$port
-	old_version=v8.0.64-rhys.2
+	old_version=v8.0.77-rhys.1
 	old_sha=$(sha256sum "$STUB/bin-$oldb" | cut -d' ' -f1)
-	new_version=v8.0.77-rhys.1
+	new_version=v8.1.20-rhys.1
 	new_sha=$(sha256sum "$STUB/bin-$cand" | cut -d' ' -f1)
-	new_bin=$R/cand/cli-proxy-api-plus.v8.0.77-rhys.1
+	new_bin=$R/cand/cli-proxy-api-plus.v8.1.20-rhys.1
 	EOF
 	cat >"$UD/vpe-fx-engine-$n.service" <<-EOF
 	[Unit]
@@ -66,7 +66,7 @@ report() { # name expect(old|new)
 	echo "--- outcome [$n]"
 	echo "phase=$(phase "$n") guard_attempts=$(st "$n" guard_attempts) final_action=$(st "$n" final_action) final_check=$(st "$n" final_check) config_restored=$(st "$n" config_restored)"
 	echo "serving: pid=$pid exe=${exe:0:12} expected-$2=${want:0:12} match=$([[ "$exe" == "$want" ]] && echo yes || echo NO) healthz=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:$port/healthz")"
-	echo "installed=$(sha256sum "$R/live/cli-proxy-api-plus" | cut -c1-12) config=$( [[ "$(sha256sum "$R/live/merged-config.yaml" | cut -d' ' -f1)" == "$(cat "$R/config.sha0")" ]] && echo original || echo "edited ($(grep -c server-side-fallback "$R/live/merged-config.yaml") fallback line)")"
+	echo "installed=$(sha256sum "$R/live/cli-proxy-api-plus" | cut -c1-12) config=$( [[ "$(sha256sum "$R/live/merged-config.yaml" | cut -d' ' -f1)" == "$(cat "$R/config.sha0")" ]] && echo original || echo "edited ($(grep -c server-id "$R/live/merged-config.yaml") server-id line)")"
 	echo "guard unit files left: $(ls "$UD" | grep -c "vpe-rh-guard-run-$n\.") ; guard timer: $(systemctl --user is-active "vpe-rh-guard-run-$n.timer" 2>/dev/null) ; secrets in logs: $(grep -rl 'STANDIN-SECRET\|rehearsal-fake-key' "$R/state/logs" 2>/dev/null | wc -l) files"
 	echo "attempt lines: $(grep -ho 'restore attempt [0-9]*/[0-9]*' "$R"/state/logs/*.log | tr '\n' ' ')"
 }

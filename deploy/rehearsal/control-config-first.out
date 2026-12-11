@@ -1,0 +1,16 @@
+[p1] state writes now fail, deploy killed
+[p2b] deploy killed during checks
+[p1] killed the guard during old-engine startup (1)
+PASS [p1-unwritable-kill-final]
+    final actions=1 guard runs killed during old start=1 (state not writable)
+    00:27:31Z RESULT: NEEDS A HUMAN. The guard cannot write /tmp/vpe-fx/run-p1-unwritable-kill-final/state/state and has stopped; it is now making its one final action (install and start v8.0.77-rhys.1). If no later RESULT line follows, that action was cut off: check what vpe-fx-engine-p1-unwritable-kill-final is running.
+PASS [p2a-config-rollback]
+    phase=rolled-back attempts=0 final_action= final_check= config_restored=yes running=63c7ab2f39d6 config=original
+    00:27:32Z RESULT: rolled back; v8.0.77-rhys.1 is live and healthy. Candidate left at /tmp/vpe-fx/run-p2a-config-rollback/cand/cli-proxy-api-plus.v8.1.20-rhys.1
+PASS [p2a-config-rollback config watch]: running the restored config; picked up a rename write and an in-place write
+FAIL [p2b-config-guard]: config edited not original
+    phase=recovered attempts=1 final_action= final_check= config_restored=yes running=63c7ab2f39d6 config=edited
+    00:27:42Z RESULT: guard restored v8.0.77-rhys.1; live and healthy
+FAIL [p2b-config-guard config watch]: loaded config 3833d7355145 is not the restored dca26c9d625d
+leftover rehearsal units: 0
+leftover unit files: 0

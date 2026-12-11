@@ -24,6 +24,9 @@ var (
 	Version    = "v0"
 	Mode       = "good" // good | crash | badreq
 	StartDelay = "0"    // seconds to wait before listening (slow start)
+	// WritesServerID=1 models v8.1.20: it writes "server: server-id:" into
+	// its config when it loads it (at start and on every reload) if missing.
+	WritesServerID = "0"
 )
 
 // Config watch, modelled on the engine: the config is read once at start and
@@ -43,6 +46,25 @@ func fileSha(p string) string {
 	}
 	s := sha256.Sum256(b)
 	return hex.EncodeToString(s[:])
+}
+
+// ensureServerID appends a server-id block in place when the config lacks one.
+func ensureServerID(path string) {
+	if WritesServerID != "1" {
+		return
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(b), "server-id:") {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		fmt.Println("stand-in: cannot write server-id:", err)
+		return
+	}
+	fmt.Fprintf(f, "server:\n  server-id: standin-%d\n", os.Getpid())
+	f.Close()
+	fmt.Println("stand-in: wrote server-id into the config")
 }
 
 func watchConfig(path string) {
@@ -69,6 +91,7 @@ func watchConfig(path string) {
 			off += syscall.SizeofInotifyEvent + int(ev.Len)
 			if name == filepath.Base(path) {
 				time.Sleep(100 * time.Millisecond)
+				ensureServerID(path)
 				sha := fileSha(path)
 				cfgMu.Lock()
 				if sha != loadedSha {
@@ -121,6 +144,8 @@ func main() {
 		}
 	}
 	f.Close()
+	ensureServerID(*cfg)
+	loadedSha = fileSha(*cfg)
 	authed := func(r *http.Request) bool {
 		return r.Header.Get("Authorization") == "Bearer "+key || r.Header.Get("x-api-key") == key
 	}
