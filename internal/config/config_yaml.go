@@ -562,7 +562,9 @@ func isKnownDefaultValue(path []string, node *yaml.Node) bool {
 		case "plugins.dir":
 			return node.Value == "plugins"
 		case "routing.strategy":
-			return node.Value == "round-robin"
+			// This fork defaults to usage-aware routing (sdk/cliproxy/service_config.go),
+			// so an explicit round-robin must survive a save.
+			return node.Value == "usage-aware"
 		}
 	}
 

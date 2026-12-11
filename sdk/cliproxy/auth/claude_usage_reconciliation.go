@@ -3,10 +3,7 @@ package auth
 import (
 	"context"
 	"math"
-	"strings"
 	"time"
-
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 )
 
 const claudeQuotaRevalidationGrace = 2 * time.Minute
@@ -76,14 +73,9 @@ func (m *Manager) reconcileClaudeUsage(ctx context.Context, observation ClaudeUs
 	if m.scheduler != nil {
 		m.scheduler.upsertAuth(snapshot)
 	}
-	models, epoch := registry.GetGlobalRegistry().GetModelsAndEpochForClient(snapshot.ID)
-	projections := make([]registry.ClientModelProjection, 0, len(models))
-	for _, model := range models {
-		if model != nil && strings.TrimSpace(model.ID) != "" {
-			projections = append(projections, m.clientModelProjectionForAuth(snapshot, model.ID, now))
-		}
+	if !m.applyAuthRegistryProjections(snapshot, now) {
+		m.scheduleAuthRegistryProjectionResync(snapshot)
 	}
-	registry.GetGlobalRegistry().ApplyClientModelProjections(snapshot.ID, epoch, snapshot.Generation, projections)
 	m.persistCooldownStates(ctx)
 	return true
 }
