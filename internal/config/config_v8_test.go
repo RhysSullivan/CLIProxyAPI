@@ -1043,3 +1043,27 @@ func TestV8RoutingSessionAffinityRebindOnModelsRoundTrip(t *testing.T) {
 		t.Fatalf("SessionAffinityRebindOnModels = %#v, want %#v", cfg.Routing.SessionAffinityRebindOnModels, want)
 	}
 }
+
+// This fork defaults to usage-aware routing, so saving must keep an explicit
+// round-robin strategy and may drop only the usage-aware default.
+func TestSaveKeepsExplicitRoundRobinStrategy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("port: 8317\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Routing.Strategy = "round-robin"
+	if err = SaveConfigPreserveComments(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Routing.Strategy != "round-robin" {
+		t.Fatalf("routing.strategy = %q after save, want round-robin", cfg.Routing.Strategy)
+	}
+}
