@@ -65,10 +65,10 @@ wait_for 120 "u1 guard timer stopped" "[[ \"\$(systemctl --user is-active vpe-rh
 launch f1-success >/dev/null; sleep 3; echo "RERUN: $(tail -1 "$(ls -t "$B"/run-f1-success/state/logs/deploy-*.log | head -1)" | cut -c11-)"
 sleep 2
 echo
-assert a1-kill-restore old needs-human old-serving original "SERVICE IS UP ON v8.0.64-rhys.2"
-assert a2-kill-final candidate needs-human candidate-running edited "CANDIDATE v8.0.77-rhys.1 IS STILL RUNNING"
+assert a1-kill-restore old needs-human old-serving original "SERVICE IS UP ON v8.0.77-rhys.1"
+assert a2-kill-final candidate needs-human candidate-running edited "CANDIDATE v8.1.20-rhys.1 IS STILL RUNNING"
 assert b1-corrupt-badreq old rolled-back "" edited "CONFIG RECOVERY INCOMPLETE"
-assert b2-corrupt-crash old rolled-back "" edited "CONFIG RECOVERY INCOMPLETE"
+assert b2-corrupt-crash old rolled-back "" original "rolled back"
 assert b3-corrupt-guard old recovered "" edited "CONFIG RECOVERY INCOMPLETE"
 assert c1-both old needs-human old-serving edited "CONFIG NOT RESTORED"
 assert u2-count-garbage old needs-human old-serving original "found its attempt count unreadable"
@@ -88,7 +88,7 @@ assert f4-kill-swap old recovered "" original "guard restored"
 assert f5-kill-checks old recovered "" original "guard restored"
 assert f6-rollback-fails old recovered "" original "guard restored"
 assert f7-runtime-limit old recovered "" original "guard restored"
-assert f8-restore-never candidate needs-human candidate-running original "CANDIDATE v8.0.77-rhys.1 IS STILL RUNNING"
+assert f8-restore-never candidate needs-human candidate-running edited "CANDIDATE v8.1.20-rhys.1 IS STILL RUNNING"
 probes_assert
 echo
 for n in a2-kill-final c1-both r1-kill-config-step u1-unwritable p1-unwritable-kill-final; do echo "--- guard log tail [$n]"; grep -h 'guard\|final\|RESULT\|CONFIG' "$B/run-$n"/state/logs/deploy-2*.log | cut -c1-220 | tail -9; done
