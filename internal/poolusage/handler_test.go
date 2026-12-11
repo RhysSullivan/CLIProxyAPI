@@ -2,7 +2,6 @@ package poolusage
 
 import (
 	"context"
-	"github.com/MoeForge/moego/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -593,5 +593,29 @@ func (f *poolUsageFakeUpstream) handle(w http.ResponseWriter, r *http.Request) {
 		}`))
 	default:
 		http.NotFound(w, r)
+	}
+}
+
+// Antigravity (and other non-Claude/Codex) OAuth files share the auth dir; pool
+// usage must skip them rather than poll or report them.
+func TestAntigravityAuthFilesAreIgnored(t *testing.T) {
+	authDir := t.TempDir()
+	writeAuthFile(t, authDir, "antigravity-user@example.com.json", `{
+		"type": "antigravity",
+		"email": "user@example.com",
+		"access_token": "ya29.test",
+		"refresh_token": "1//test"
+	}`)
+	writeAuthFile(t, authDir, "claude-claude@example.com.json", `{
+		"email": "claude@example.com",
+		"access_token": "claude-token"
+	}`)
+	h := newHandler(authDir, handlerOptions{startLoop: false})
+	records, err := h.discoverAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].Provider != providerClaude {
+		t.Fatalf("discoverAccounts() = %+v; want only the Claude account", records)
 	}
 }
