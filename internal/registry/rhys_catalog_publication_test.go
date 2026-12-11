@@ -1,8 +1,9 @@
 package registry
 
 import (
-	"github.com/MoeForge/moego/json"
 	"testing"
+
+	"github.com/MoeForge/moego/json"
 )
 
 // Exercise v8's actual publication boundary, including source changes and reloads.

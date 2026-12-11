@@ -330,3 +330,44 @@ func TestUsageAwareSelectorPick_NonClaudeFallbackRoundRobin(t *testing.T) {
 		t.Fatalf("round-robin picks = %q, %q; want auth-a, auth-b", first.ID, second.ID)
 	}
 }
+
+// Antigravity OAuth accounts have no pool usage rows; usage-aware routing (alone
+// or behind session affinity) must round-robin them and still skip one that is
+// cooling down, even while Claude usage rows are present.
+func TestUsageAwareSelectorPick_AntigravityAuths(t *testing.T) {
+	const model = "gemini-4-neon-xhigh"
+	usage := usageSnapshotProviderFunc(func() []AccountUsage {
+		return []AccountUsage{
+			{Provider: "claude", Email: "a@example.com", FableAvailable: true, FablePercent: ptrFloat(10), OK: true},
+		}
+	})
+	antigravityAuth := func(id string) *Auth {
+		return &Auth{ID: id, Provider: "antigravity", Metadata: map[string]any{"email": id + "@example.com", "type": "antigravity"}}
+	}
+	cooling := antigravityAuth("ag-cooling")
+	cooling.ModelStates = map[string]*ModelState{
+		model: {Unavailable: true, NextRetryAfter: time.Now().Add(time.Hour), Quota: QuotaState{Exceeded: true, Reason: "credential_quota", NextRecoverAt: time.Now().Add(time.Hour)}},
+	}
+	auths := []*Auth{antigravityAuth("ag-b"), cooling, antigravityAuth("ag-a")}
+
+	usageAware := &UsageAwareSelector{}
+	affinity := NewSessionAffinitySelector(usageAware)
+	affinity.SetUsageSnapshotProvider(usage)
+
+	for name, selector := range map[string]Selector{"usage-aware": usageAware, "session-affinity": affinity} {
+		seen := map[string]bool{}
+		for i := 0; i < 4; i++ {
+			got, err := selector.Pick(context.Background(), "antigravity", model, cliproxyexecutor.Options{}, auths)
+			if err != nil {
+				t.Fatalf("%s: Pick() #%d error = %v", name, i, err)
+			}
+			if got.ID == "ag-cooling" {
+				t.Fatalf("%s: Pick() #%d selected the cooling antigravity auth", name, i)
+			}
+			seen[got.ID] = true
+		}
+		if name == "usage-aware" && (!seen["ag-a"] || !seen["ag-b"]) {
+			t.Fatalf("%s: picks = %v; want both available antigravity auths", name, seen)
+		}
+	}
+}
