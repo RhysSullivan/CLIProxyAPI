@@ -60,6 +60,9 @@ func (s *Server) setupRoutes() {
 	if s.cacheTracker != nil {
 		s.engine.GET("/cache-status", s.cacheTracker.Handle)
 	}
+	if s.poolUsage != nil {
+		s.engine.GET("/pool/usage", s.poolUsage.Handle)
+	}
 
 	s.engine.GET("/management.html", s.serveManagementControlPanel)
 	openaiHandlers := openai.NewOpenAIAPIHandler(s.handlers)
