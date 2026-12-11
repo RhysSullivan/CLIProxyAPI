@@ -23,11 +23,9 @@ var modelsURLs = []string{
 
 // Models released before the shared remote catalog updates remain available from
 // this binary's verified embedded catalog. Remote definitions win as soon as
-// they exist, so this is only a narrow launch-window bridge.
-var pinnedEmbeddedClaudeModelIDs = map[string]struct{}{
-	"claude-fable-5-1": {},
-	"claude-opus-5-5":  {},
-}
+// they exist, so this is only a narrow launch-window bridge. Empty while the
+// remote catalog carries every Claude model this build ships.
+var pinnedEmbeddedClaudeModelIDs = map[string]struct{}{}
 
 // Codex models that are gated by account entitlement (Trusted Access for Cyber)
 // and absent from the shared remote catalog. They stay pinned across every
