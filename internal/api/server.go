@@ -29,6 +29,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/managementasset"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginhost"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/poolusage"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/redisqueue"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/wstunnel"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
@@ -85,6 +86,7 @@ type Server struct {
 	currentPath string
 
 	cacheTracker *cachestatus.Tracker
+	poolUsage    *poolusage.Handler
 
 	// wsRoutes tracks registered websocket upgrade paths.
 	wsRouteMu     sync.Mutex
@@ -279,6 +281,10 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 
 	s.cacheTracker = cachestatus.NewTracker()
 	coreusage.RegisterNamedPlugin("cache-status", cachestatus.NewPlugin(s.cacheTracker))
+	s.poolUsage = poolusage.NewHandler(cfg.AuthDir)
+	if authManager != nil {
+		authManager.SetUsageSnapshotProvider(s.poolUsage)
+	}
 
 	// Setup routes
 	s.setupRoutes()
@@ -464,6 +470,9 @@ func (s *Server) Stop(ctx context.Context) error {
 	log.Debug("Stopping API server...")
 	if s.cacheTracker != nil {
 		s.cacheTracker.Stop()
+	}
+	if s.poolUsage != nil {
+		s.poolUsage.Stop()
 	}
 
 	if s.keepAliveEnabled {
