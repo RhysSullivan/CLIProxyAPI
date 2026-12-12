@@ -285,6 +285,7 @@ func applyThinkingDocCore(doc *ojson.Doc, docValid bool, sourceBody []byte, mode
 			modelInfo = lookedUp
 		}
 	}
+	modelInfo = withCodexCatalogPersistentLevel(modelInfo, providerKey)
 
 	// Resolve source intent before stripping unsupported target input items.
 	updatesChanged := len(normalizedUpdatesChanged) > 0 && normalizedUpdatesChanged[0]
@@ -1222,7 +1223,7 @@ func extractCodexConfig(body []byte) ThinkingConfig {
 
 func extractCodexConfigFromGetter(get func(string) ojson.Result) ThinkingConfig {
 	if effort := get("reasoning.effort"); effort.Type == ojson.String {
-		return thinkingConfigFromLevelString(effort.String())
+		return thinkingConfigFromLevelString(canonicalResponsesEffort(effort.String()))
 	}
 	return ThinkingConfig{}
 }
