@@ -59,6 +59,10 @@ const (
 	LevelXHigh ThinkingLevel = "xhigh"
 	// LevelMax sets maximum thinking effort on models that support it.
 	LevelMax ThinkingLevel = "max"
+	// LevelPersistent lets the model keep working on one request for hours on
+	// models whose catalog advertises it. The Responses API spells it
+	// "disabled" on the wire; see ResponsesWireEffort.
+	LevelPersistent ThinkingLevel = "persistent"
 )
 
 // ThinkingConfig represents a unified thinking configuration.

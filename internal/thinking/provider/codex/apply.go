@@ -54,7 +54,7 @@ func resolveCodexEffort(config thinking.ThinkingConfig, modelInfo *registry.Mode
 			if config.Level == "" {
 				return "", false
 			}
-			return string(config.Level), true
+			return thinking.ResponsesWireEffort(config.Level), true
 		case thinking.ModeNone:
 			effort := string(thinking.LevelNone)
 			if config.Level != "" {
@@ -80,7 +80,7 @@ func resolveCodexEffort(config thinking.ThinkingConfig, modelInfo *registry.Mode
 		return "", false
 	}
 	if config.Mode == thinking.ModeLevel {
-		return string(config.Level), true
+		return thinking.ResponsesWireEffort(config.Level), true
 	}
 
 	effort := ""

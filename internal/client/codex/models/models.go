@@ -37,14 +37,15 @@ var (
 )
 
 var codexClientAllowedReasoningLevels = map[string]struct{}{
-	"none":    {},
-	"minimal": {},
-	"low":     {},
-	"medium":  {},
-	"high":    {},
-	"xhigh":   {},
-	"max":     {},
-	"ultra":   {},
+	"none":       {},
+	"minimal":    {},
+	"low":        {},
+	"medium":     {},
+	"high":       {},
+	"xhigh":      {},
+	"max":        {},
+	"ultra":      {},
+	"persistent": {},
 }
 
 var codexClientLegacyAllowedReasoningLevels = map[string]struct{}{
@@ -915,7 +916,26 @@ func normalizeCodexClientReasoningLevel(rawLevel string, clientVersion string) s
 	if _, ok := codexClientAllowedReasoningLevels[level]; !ok {
 		return ""
 	}
+	if level == "persistent" && !supportsPersistentReasoningLevel(clientVersion) {
+		return ""
+	}
 	return level
+}
+
+// supportsPersistentReasoningLevel reports whether clientVersion knows the
+// "persistent" effort, which Codex CLI >= 0.177.0 sends to the Responses API as
+// "disabled" together with its persistent-mode instructions. Empty or
+// unparseable versions are treated as current clients.
+func supportsPersistentReasoningLevel(clientVersion string) bool {
+	clientVersion = strings.TrimSpace(clientVersion)
+	if clientVersion == "" {
+		return true
+	}
+	cmp, ok := compareDottedVersions(clientVersion, "0.177.0")
+	if !ok {
+		return true
+	}
+	return cmp >= 0
 }
 
 // supportsExtendedReasoningLevels reports whether the given clientVersion supports
