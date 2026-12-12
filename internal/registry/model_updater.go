@@ -202,6 +202,9 @@ func loadModelsFromBytes(data []byte, source string) error {
 	if err := validateModelsCatalog(&parsed); err != nil {
 		return fmt.Errorf("%s: validate models catalog: %w", source, err)
 	}
+	if err := preservePinnedEmbeddedModels(&parsed); err != nil {
+		return fmt.Errorf("%s: %w", source, err)
+	}
 
 	modelsCatalogStore.mu.Lock()
 	modelsCatalogStore.data = &parsed
