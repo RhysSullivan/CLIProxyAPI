@@ -3,6 +3,7 @@ package models
 
 import (
 	"bytes"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -115,6 +116,10 @@ func buildCodexClientModelsWithToolCapabilities(models []map[string]any, provide
 		searchToolProvidersForModel = providersForModel
 	}
 
+	// Only advertise audio from a model's own Codex template. A fallback
+	// template or another provider's modality list cannot establish support.
+	cmp, knownVersion := compareDottedVersions(clientVersion, "0.177.0")
+	allowAudio := knownVersion && cmp >= 0
 	result := make([]map[string]any, 0, len(models))
 	for _, model := range models {
 		id := strings.TrimSpace(stringModelValue(model, "id"))
@@ -128,7 +133,7 @@ func buildCodexClientModelsWithToolCapabilities(models []map[string]any, provide
 			entry := cloneCodexClientModelMap(template)
 			entry["slug"] = id
 			if inherited := stringSliceValue(entry["input_modalities"]); len(inherited) > 0 {
-				filtered := filterCodexInputModalities(inherited)
+				filtered := filterCodexInputModalities(inherited, allowAudio)
 				entry["input_modalities"] = filtered
 				if !hasImageModality(filtered) {
 					delete(entry, "supports_image_detail_original")
@@ -450,7 +455,8 @@ func applyCodexClientModelCapabilities(entry map[string]any, id, metadataID stri
 		hasModalitiesConstraint = true
 	}
 	if hasModalitiesConstraint {
-		codexModalities := filterCodexInputModalities(constrainedModalities)
+		inherited, _ := entry["input_modalities"].([]any)
+		codexModalities := filterCodexInputModalities(constrainedModalities, slices.Contains(inherited, "audio"))
 		entry["input_modalities"] = codexModalities
 		if hasImageModality(codexModalities) {
 			entry["supports_image_detail_original"] = true
@@ -790,7 +796,7 @@ func applyCodexClientInputModalitiesMetadata(entry map[string]any, modalities []
 	if len(modalities) == 0 {
 		return
 	}
-	codexModalities := filterCodexInputModalities(modalities)
+	codexModalities := filterCodexInputModalities(modalities, false)
 	if len(codexModalities) == 0 {
 		return
 	}
@@ -802,20 +808,17 @@ func applyCodexClientInputModalitiesMetadata(entry map[string]any, modalities []
 	}
 }
 
-func filterCodexInputModalities(modalities []string) []any {
+func filterCodexInputModalities(modalities []string, allowAudio bool) []any {
 	if len(modalities) == 0 {
 		return []any{}
 	}
-	codexModalities := make([]any, 0, 2)
-	seen := make(map[string]struct{}, 2)
+	codexModalities := make([]any, 0, 3)
 	for _, raw := range modalities {
-		switch modality := strings.ToLower(strings.TrimSpace(raw)); modality {
-		case "text", "image":
-			if _, ok := seen[modality]; ok {
-				continue
+		modality := strings.ToLower(strings.TrimSpace(raw))
+		if modality == "text" || modality == "image" || (allowAudio && modality == "audio") {
+			if !slices.Contains(codexModalities, any(modality)) {
+				codexModalities = append(codexModalities, modality)
 			}
-			seen[modality] = struct{}{}
-			codexModalities = append(codexModalities, modality)
 		}
 	}
 	return codexModalities
