@@ -28,10 +28,24 @@ func extractConfigurationUpdateConfigDoc(doc *ojson.Doc, docValid bool) Thinking
 }
 
 func extractConfigurationUpdateConfigFromInput(input ojson.Result) ThinkingConfig {
-	if !input.IsArray() {
+	switch effort := canonicalResponsesEffort(lastConfigurationUpdateEffort(input)); effort {
+	case "":
 		return ThinkingConfig{}
+	case "none":
+		return ThinkingConfig{Mode: ModeNone, Budget: 0}
+	case "auto":
+		return ThinkingConfig{Mode: ModeAuto, Budget: -1}
+	default:
+		return ThinkingConfig{Mode: ModeLevel, Level: ThinkingLevel(effort)}
 	}
+}
 
+// lastConfigurationUpdateEffort returns the last nonempty configuration_update
+// reasoning.effort, lowercased, as spelled on the wire.
+func lastConfigurationUpdateEffort(input ojson.Result) string {
+	if !input.IsArray() {
+		return ""
+	}
 	var effort string
 	input.ForEach(func(_, item ojson.Result) bool {
 		if item.Get("type").String() == "configuration_update" {
@@ -44,16 +58,7 @@ func extractConfigurationUpdateConfigFromInput(input ojson.Result) ThinkingConfi
 		}
 		return true
 	})
-	switch effort {
-	case "":
-		return ThinkingConfig{}
-	case "none":
-		return ThinkingConfig{Mode: ModeNone, Budget: 0}
-	case "auto":
-		return ThinkingConfig{Mode: ModeAuto, Budget: -1}
-	default:
-		return ThinkingConfig{Mode: ModeLevel, Level: ThinkingLevel(effort)}
-	}
+	return effort
 }
 
 // normalizeNativeResponsesEffortDoc validates each effort without collapsing the
@@ -79,10 +84,14 @@ func normalizeNativeResponsesEffortDoc(doc *ojson.Doc, docValid bool, modelInfo 
 	modified := false
 	for _, path := range paths {
 		effort := doc.Get(path)
-		if effort.Type != ojson.String || strings.TrimSpace(effort.String()) == "" || HasLevel(modelInfo.Thinking.Levels, effort.String()) {
+		if effort.Type != ojson.String || strings.TrimSpace(effort.String()) == "" {
 			continue
 		}
-		config := ThinkingConfig{Mode: ModeLevel, Level: ThinkingLevel(strings.ToLower(strings.TrimSpace(effort.String())))}
+		level := ThinkingLevel(strings.ToLower(strings.TrimSpace(canonicalResponsesEffort(effort.String()))))
+		if HasLevel(modelInfo.Thinking.Levels, string(level)) && strings.EqualFold(ResponsesWireEffort(level), strings.TrimSpace(effort.String())) {
+			continue
+		}
+		config := ThinkingConfig{Mode: ModeLevel, Level: level}
 		validated, errValidate := ValidateConfig(config, modelInfo, fromFormat, toFormat, false)
 		if errValidate != nil {
 			return modified, errValidate
@@ -138,7 +147,8 @@ func collapseConfigurationUpdatesDoc(doc *ojson.Doc, docValid bool, keepTopLevel
 	}
 	effort := ""
 	if !(len(keepTopLevelEffort) > 0 && keepTopLevelEffort[0]) {
-		effort = reasoningEffortFromConfig(extractConfigurationUpdateConfigDoc(doc, docValid))
+		// The thinking layer already wrote each update in its wire spelling.
+		effort = lastConfigurationUpdateEffort(doc.Get("input"))
 	}
 	modified := stripConfigurationUpdatesDoc(doc, docValid)
 	if effort != "" {
