@@ -101,33 +101,145 @@ func TestPinnedEmbeddedClaudeModelsExistInEmbeddedCatalog(t *testing.T) {
 	}
 }
 
-func TestPinnedEmbeddedCodexModelsExistInEveryEmbeddedCodexTier(t *testing.T) {
+// Entitlement-gated daybreak models are offered on every Codex tier.
+var everyTierPinnedCodexModelIDs = []string{"gpt-daybreak-blue-latest", "gpt-daybreak-red-latest"}
+
+func embeddedCodexTiers(t *testing.T) map[string][]*ModelInfo {
+	t.Helper()
 	var embedded staticModelsJSON
 	if err := json.Unmarshal(embeddedModelsJSON, &embedded); err != nil {
 		t.Fatalf("parse embedded catalog: %v", err)
 	}
-	tiers := map[string][]*ModelInfo{
+	return map[string][]*ModelInfo{
 		"codex-free": embedded.CodexFree,
 		"codex-team": embedded.CodexTeam,
 		"codex-plus": embedded.CodexPlus,
 		"codex-pro":  embedded.CodexPro,
 	}
-	for tier, models := range tiers {
-		present := make(map[string]struct{}, len(models))
-		for _, model := range models {
-			present[model.ID] = struct{}{}
+}
+
+func modelIDSet(models []*ModelInfo) map[string]struct{} {
+	ids := make(map[string]struct{}, len(models))
+	for _, model := range models {
+		if model != nil {
+			ids[model.ID] = struct{}{}
 		}
-		for id := range pinnedEmbeddedCodexModelIDs {
-			if _, ok := present[id]; !ok {
+	}
+	return ids
+}
+
+func TestPinnedEmbeddedCodexModelsExistInEmbeddedCatalogs(t *testing.T) {
+	tiers := embeddedCodexTiers(t)
+	for id := range pinnedEmbeddedCodexModelIDs {
+		found := false
+		for _, models := range tiers {
+			if _, ok := modelIDSet(models)[id]; ok {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("pinned Codex model %q is absent from every embedded Codex tier", id)
+		}
+	}
+	for _, id := range everyTierPinnedCodexModelIDs {
+		if _, pinned := pinnedEmbeddedCodexModelIDs[id]; !pinned {
+			t.Errorf("%q is no longer pinned", id)
+		}
+		for tier, models := range tiers {
+			if _, ok := modelIDSet(models)[id]; !ok {
 				t.Errorf("pinned Codex model %q is absent from embedded %s", id, tier)
 			}
 		}
 	}
 
-	remote := &staticModelsJSON{CodexPro: []*ModelInfo{{ID: "gpt-5.5"}}}
+	var clientPayload codexClientModelsPayload
+	if err := json.Unmarshal(embeddedCodexClientModelsJSON, &clientPayload); err != nil {
+		t.Fatalf("decode embedded client catalog: %v", err)
+	}
+	clientSlugs := make(map[string]struct{}, len(clientPayload.Models))
+	for _, model := range clientPayload.Models {
+		clientSlugs[model["slug"].(string)] = struct{}{}
+	}
+	for id := range pinnedEmbeddedCodexModelIDs {
+		if _, ok := clientSlugs[id]; !ok {
+			t.Errorf("pinned Codex model %q is absent from the embedded client catalog", id)
+		}
+	}
+}
+
+// gpt-6.3-astra launched before the shared remote catalogs listed it. Until
+// they do, the embedded entries must survive every remote refresh on the paid
+// tiers only, and a remote definition must win once it is published.
+func TestPinnedGPT63AstraBridgesRemoteCatalogLaunchWindow(t *testing.T) {
+	const id = "gpt-6.3-astra"
+	tiers := embeddedCodexTiers(t)
+	if _, ok := modelIDSet(tiers["codex-free"])[id]; ok {
+		t.Fatalf("%s must not be offered on codex-free", id)
+	}
+
+	var embedded staticModelsJSON
+	if err := json.Unmarshal(embeddedModelsJSON, &embedded); err != nil {
+		t.Fatalf("parse embedded catalog: %v", err)
+	}
+	remote := &staticModelsJSON{
+		CodexFree: []*ModelInfo{{ID: "gpt-6.2-sol"}},
+		CodexTeam: []*ModelInfo{{ID: "gpt-6.2-astra"}},
+		CodexPlus: []*ModelInfo{{ID: "gpt-6.2-astra"}},
+		CodexPro:  []*ModelInfo{{ID: "gpt-6.2-astra"}, {ID: id, DisplayName: "Remote 6.3"}},
+	}
 	mergePinnedCodexModels(remote, &embedded, pinnedEmbeddedCodexModelIDs)
-	if len(remote.CodexPro) != 1+len(pinnedEmbeddedCodexModelIDs) {
-		t.Fatalf("merged codex-pro = %d models, want remote plus pinned", len(remote.CodexPro))
+
+	if _, ok := modelIDSet(remote.CodexFree)[id]; ok {
+		t.Errorf("%s leaked into codex-free", id)
+	}
+	for tier, models := range map[string][]*ModelInfo{"codex-team": remote.CodexTeam, "codex-plus": remote.CodexPlus} {
+		var bridged *ModelInfo
+		for _, model := range models {
+			if model.ID == id {
+				bridged = model
+			}
+		}
+		if bridged == nil {
+			t.Fatalf("%s missing from %s after a remote refresh that lacks it", id, tier)
+		}
+		if bridged.Thinking == nil || len(bridged.Thinking.Levels) == 0 || bridged.ContextLength == 0 {
+			t.Errorf("%s in %s lost its embedded definition: %+v", id, tier, bridged)
+		}
+	}
+	count := 0
+	for _, model := range remote.CodexPro {
+		if model.ID == id {
+			count++
+			if model.DisplayName != "Remote 6.3" {
+				t.Errorf("codex-pro %s = %q, want the remote definition", id, model.DisplayName)
+			}
+		}
+	}
+	if count != 1 {
+		t.Errorf("codex-pro lists %s %d times, want 1", id, count)
+	}
+
+	clientRemote := []byte(`{"models":[` + mustCodexClientModelJSON(t, "gpt-6.2-astra") + `]}`)
+	merged, err := mergePinnedEmbeddedCodexClientModels(clientRemote, embeddedCodexClientModelsJSON, pinnedEmbeddedCodexModelIDs)
+	if err != nil {
+		t.Fatalf("merge client catalog: %v", err)
+	}
+	var payload codexClientModelsPayload
+	if err := json.Unmarshal(merged, &payload); err != nil {
+		t.Fatalf("decode merged client catalog: %v", err)
+	}
+	var clientModel map[string]any
+	for _, model := range payload.Models {
+		if model["slug"] == id {
+			clientModel = model
+		}
+	}
+	if clientModel == nil {
+		t.Fatalf("client catalog lost %s", id)
+	}
+	if clientModel["use_responses_lite"] != true || clientModel["context_window"] != float64(272000) {
+		t.Errorf("client catalog %s lost OpenAI's definition: responses_lite=%v context_window=%v",
+			id, clientModel["use_responses_lite"], clientModel["context_window"])
 	}
 }
 

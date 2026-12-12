@@ -27,10 +27,13 @@ var modelsURLs = []string{
 // remote catalog carries every Claude model this build ships.
 var pinnedEmbeddedClaudeModelIDs = map[string]struct{}{}
 
-// Codex models that are gated by account entitlement (Trusted Access for Cyber)
-// and absent from the shared remote catalog. They stay pinned across every
-// Codex tier until the remote catalog publishes them.
+// Codex models absent from the shared remote catalog: the daybreak models are
+// gated by account entitlement (Trusted Access for Cyber), and gpt-6.3-astra
+// launched before the remote catalog published it. Each pin is kept in the
+// Codex tiers whose embedded list defines it until the remote catalog
+// publishes the model.
 var pinnedEmbeddedCodexModelIDs = map[string]struct{}{
+	"gpt-6.3-astra":            {},
 	"gpt-daybreak-blue-latest": {},
 	"gpt-daybreak-red-latest":  {},
 }

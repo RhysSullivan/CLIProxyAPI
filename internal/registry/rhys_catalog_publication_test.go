@@ -39,23 +39,36 @@ func TestCatalogPublicationPreservesPersonalModelPins(t *testing.T) {
 	if _, err := generalCatalogUpdater.publish(payload); err != nil {
 		t.Fatal(err)
 	}
-	assertPins := func(models []*ModelInfo, pins map[string]struct{}) {
+	var embedded staticModelsJSON
+	if err := json.Unmarshal(embeddedModelsJSON, &embedded); err != nil {
+		t.Fatal(err)
+	}
+	// Each pin must survive publication in exactly the tiers that embed it.
+	assertPins := func(tier string, models, embeddedModels []*ModelInfo, pins map[string]struct{}) {
 		t.Helper()
 		present := map[string]bool{}
 		for _, m := range models {
 			present[m.ID] = true
 		}
+		embeddedIDs := map[string]bool{}
+		for _, m := range embeddedModels {
+			embeddedIDs[m.ID] = true
+		}
 		for id := range pins {
-			if !present[id] {
-				t.Errorf("publication lost pinned model %s", id)
+			if embeddedIDs[id] && !present[id] {
+				t.Errorf("publication lost pinned model %s from %s", id, tier)
+			}
+			if !embeddedIDs[id] && present[id] {
+				t.Errorf("publication added pinned model %s to %s, which does not embed it", id, tier)
 			}
 		}
 	}
 	published := getModels()
-	assertPins(published.Claude, pinnedEmbeddedClaudeModelIDs)
-	for _, models := range [][]*ModelInfo{published.CodexFree, published.CodexTeam, published.CodexPlus, published.CodexPro} {
-		assertPins(models, pinnedEmbeddedCodexModelIDs)
-	}
+	assertPins("claude", published.Claude, embedded.Claude, pinnedEmbeddedClaudeModelIDs)
+	assertPins("codex-free", published.CodexFree, embedded.CodexFree, pinnedEmbeddedCodexModelIDs)
+	assertPins("codex-team", published.CodexTeam, embedded.CodexTeam, pinnedEmbeddedCodexModelIDs)
+	assertPins("codex-plus", published.CodexPlus, embedded.CodexPlus, pinnedEmbeddedCodexModelIDs)
+	assertPins("codex-pro", published.CodexPro, embedded.CodexPro, pinnedEmbeddedCodexModelIDs)
 }
 
 func TestCodexClientPublicationPreservesPersonalModelPins(t *testing.T) {
