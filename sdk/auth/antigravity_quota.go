@@ -32,7 +32,7 @@ func FetchAntigravityModelQuotas(ctx context.Context, req AntigravityModelProbeR
 		model := hints.CatalogModels[NormalizeAntigravityModelID(id)]
 		info := entry.Get("quotaInfo")
 		fraction := info.Get("remainingFraction")
-		if model.DisplayName == "" || !info.IsObject() {
+		if model.DisplayName == "" {
 			continue
 		}
 		q := AntigravityModelQuota{Name: model.DisplayName}
@@ -44,7 +44,7 @@ func FetchAntigravityModelQuotas(ctx context.Context, req AntigravityModelProbeR
 		if fraction.Type == ojson.Number && fraction.Float() >= 0 && fraction.Float() <= 1 {
 			q.RemainingFraction = fraction.Float()
 		} else if fraction.Exists() || q.ResetTime == "" {
-			continue
+			return nil, AntigravityProbeStatusTransientError
 		}
 		byID[id] = q
 	}
@@ -94,5 +94,8 @@ func FetchAntigravityModelQuotas(ctx context.Context, req AntigravityModelProbeR
 		quotas = append(quotas, q)
 	}
 	slices.SortFunc(quotas, func(a, b AntigravityModelQuota) int { return strings.Compare(a.Name, b.Name) })
+	if len(quotas) == 0 {
+		return nil, AntigravityProbeStatusTransientError
+	}
 	return slices.Compact(quotas), status
 }
