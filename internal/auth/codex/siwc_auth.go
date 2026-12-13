@@ -17,6 +17,7 @@ import (
 	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/ojson"
 	"github.com/MoeForge/moego/regexp"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/sync/singleflight"
 )
@@ -103,7 +104,7 @@ func (o *CodexAuth) GenerateSIWCAuthURL(state, nonce, deviceID, redirectURI stri
 		"code_challenge_method": {"S256"},
 		"nonce":                 {strings.TrimSpace(nonce)},
 	}
-	return fmt.Sprintf("%s?%s", SIWCAuthorizeURL, params.Encode()), nil
+	return fmt.Sprintf("%s?%s", config.ProviderEndpoint("codex.siwc-authorize-url", SIWCAuthorizeURL), params.Encode()), nil
 }
 
 // GenerateSIWCReauthURL reuses the issued registration when replacing an unusable grant.
@@ -134,7 +135,7 @@ func (o *CodexAuth) requestSIWCToken(ctx context.Context, form url.Values, clien
 			errResult = &RefreshOutcomeUnknownError{Stage: stage, Cause: errResult}
 		}
 	}()
-	req, errReq := http.NewRequestWithContext(ctx, http.MethodPost, siwcTokenEndpointURL, strings.NewReader(form.Encode()))
+	req, errReq := http.NewRequestWithContext(ctx, http.MethodPost, config.ProviderEndpoint("codex.siwc-token-url", siwcTokenEndpointURL), strings.NewReader(form.Encode()))
 	if errReq != nil {
 		errCreate := fmt.Errorf("failed to create SIWC token request: %w", errReq)
 		if form.Get("grant_type") == "refresh_token" {

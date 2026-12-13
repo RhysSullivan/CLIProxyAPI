@@ -2196,7 +2196,7 @@ func acquireAntigravityAICodeAccessToken(ctx context.Context, credKey, refreshTo
 		tokenCtx, cancelToken := context.WithTimeout(context.WithoutCancel(ctx), antigravityAICodeTokenRequestTimeout)
 		defer cancelToken()
 
-		httpReq, errReq := http.NewRequestWithContext(tokenCtx, http.MethodPost, antigravityAICodeTokenEndpoint, strings.NewReader(form.Encode()))
+		httpReq, errReq := http.NewRequestWithContext(tokenCtx, http.MethodPost, internalconfig.ProviderEndpoint("antigravity.token-url", antigravityAICodeTokenEndpoint), strings.NewReader(form.Encode()))
 		if errReq != nil {
 			return tokenFlightResult{status: sdkauth.AntigravityProbeStatusTransientError}, fmt.Errorf("create aicode token request: %w", errReq)
 		}

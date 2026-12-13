@@ -24,6 +24,7 @@ import (
 	"github.com/gin-gonic/gin"
 	log "github.com/sirupsen/logrus"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
@@ -55,10 +56,13 @@ type Handler struct {
 
 	anthropicBase string
 	codexBase     string
-	refreshEvery  time.Duration
-	stagger       time.Duration
-	jitter        time.Duration
-	now           func() time.Time
+	// liveBases reads the usage bases at each request, so provider-endpoints
+	// changed by a config reload take effect without a restart.
+	liveBases    bool
+	refreshEvery time.Duration
+	stagger      time.Duration
+	jitter       time.Duration
+	now          func() time.Time
 
 	mu       sync.RWMutex
 	accounts map[string]*accountState
@@ -75,6 +79,7 @@ type handlerOptions struct {
 	client        *http.Client
 	anthropicBase string
 	codexBase     string
+	liveBases     bool
 	refreshEvery  time.Duration
 	stagger       time.Duration
 	jitter        time.Duration
@@ -91,10 +96,9 @@ func NewHandler(authDir string) *Handler {
 // routing status to the live scheduler. Cached reads never reset cooldowns.
 func NewHandlerWithAuthManager(authDir string, manager *coreauth.Manager) *Handler {
 	return newHandler(authDir, handlerOptions{
-		manager:       manager,
-		anthropicBase: baseFromEnv("POOL_USAGE_ANTHROPIC_BASE_URL", anthropicBaseURL),
-		codexBase:     baseFromEnv("POOL_USAGE_CODEX_BASE_URL", codexBaseURL),
-		startLoop:     true,
+		manager:   manager,
+		liveBases: true,
+		startLoop: true,
 	})
 }
 
@@ -117,6 +121,7 @@ func newHandler(authDir string, opts handlerOptions) *Handler {
 		client:        client,
 		anthropicBase: cleanBase(opts.anthropicBase, defaultAnthropicBase),
 		codexBase:     cleanBase(opts.codexBase, defaultCodexBase),
+		liveBases:     opts.liveBases,
 		refreshEvery:  refreshEvery,
 		stagger:       opts.stagger,
 		jitter:        opts.jitter,
@@ -196,6 +201,21 @@ type scopedLimit struct {
 	Percent       float64 `json:"percent"`
 	ResetsAt      string  `json:"resetsAt,omitempty"`
 	WindowSeconds int64   `json:"windowSeconds,omitempty"`
+}
+
+// usageBase is the base URL for a provider's usage endpoint. The POOL_USAGE_*
+// env vars win over provider-endpoints, which win over the built-in address.
+func (h *Handler) usageBase(provider string) string {
+	if !h.liveBases {
+		if provider == "claude" {
+			return h.anthropicBase
+		}
+		return h.codexBase
+	}
+	if provider == "claude" {
+		return cleanBase(baseFromEnv("POOL_USAGE_ANTHROPIC_BASE_URL", config.ProviderEndpoint("claude.usage-base-url", anthropicBaseURL)), defaultAnthropicBase)
+	}
+	return cleanBase(baseFromEnv("POOL_USAGE_CODEX_BASE_URL", config.ProviderEndpoint("codex.usage-base-url", codexBaseURL)), defaultCodexBase)
 }
 
 func baseFromEnv(key, fallback string) string {
@@ -769,7 +789,7 @@ func codexResetString(raw ojson.Result) string {
 }
 
 func (h *Handler) getClaude(ctx context.Context, token, requestPath string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, joinURLPath(h.anthropicBase, requestPath), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, joinURLPath(h.usageBase("claude"), requestPath), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -781,7 +801,7 @@ func (h *Handler) getClaude(ctx context.Context, token, requestPath string) ([]b
 }
 
 func (h *Handler) getCodex(ctx context.Context, token, accountID string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, joinURLPath(h.codexBase, "/wham/usage"), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, joinURLPath(h.usageBase("codex"), "/wham/usage"), nil)
 	if err != nil {
 		return nil, err
 	}

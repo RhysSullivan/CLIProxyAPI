@@ -675,7 +675,7 @@ func (e *AntigravityExecutor) exchangeAICodeAccessToken(ctx context.Context, aut
 	form.Set("client_secret", antigravityClientSecret)
 	form.Set("scope", antigravity.AICodeScope)
 
-	httpReq, errReq := http.NewRequestWithContext(ctx, http.MethodPost, antigravity.TokenEndpoint, strings.NewReader(form.Encode()))
+	httpReq, errReq := http.NewRequestWithContext(ctx, http.MethodPost, config.ProviderEndpoint("antigravity.token-url", antigravity.TokenEndpoint), strings.NewReader(form.Encode()))
 	if errReq != nil {
 		return nil, errReq
 	}
@@ -1437,7 +1437,7 @@ func (e *AntigravityExecutor) refreshTokenSingleFlight(ctx context.Context, auth
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", refreshToken)
 
-	httpReq, errReq := http.NewRequestWithContext(ctx, http.MethodPost, "https://oauth2.googleapis.com/token", strings.NewReader(form.Encode()))
+	httpReq, errReq := http.NewRequestWithContext(ctx, http.MethodPost, config.ProviderEndpoint("antigravity.token-url", "https://oauth2.googleapis.com/token"), strings.NewReader(form.Encode()))
 	if errReq != nil {
 		return nil, errReq
 	}

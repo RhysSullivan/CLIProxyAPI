@@ -85,13 +85,13 @@ func (a *CodexAuthenticator) loginWithDeviceFlow(ctx context.Context, cfg *confi
 	pollInterval := parseCodexDevicePollInterval(userCodeResp.Interval)
 
 	fmt.Println("Starting Codex device authentication...")
-	fmt.Printf("Codex device URL: %s\n", codexDeviceVerificationURL)
+	fmt.Printf("Codex device URL: %s\n", config.ProviderEndpoint("codex.device-verification-url", codexDeviceVerificationURL))
 	fmt.Printf("Codex device code: %s\n", deviceCode)
 
 	if !opts.NoBrowser {
 		if !browser.IsAvailable() {
 			log.Warn("No browser available; please open the device URL manually")
-		} else if errOpen := browser.OpenURL(codexDeviceVerificationURL); errOpen != nil {
+		} else if errOpen := browser.OpenURL(config.ProviderEndpoint("codex.device-verification-url", codexDeviceVerificationURL)); errOpen != nil {
 			log.Warnf("Failed to open browser automatically: %v", errOpen)
 		}
 	}
@@ -131,7 +131,7 @@ func requestCodexDeviceUserCode(ctx context.Context, client *http.Client) (*code
 		return nil, fmt.Errorf("failed to encode codex device request: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, codexDeviceUserCodeURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, config.ProviderEndpoint("codex.device-user-code-url", codexDeviceUserCodeURL), bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create codex device request: %w", err)
 	}
@@ -184,7 +184,7 @@ func pollCodexDeviceToken(ctx context.Context, client *http.Client, deviceAuthID
 			return nil, fmt.Errorf("failed to encode codex device poll request: %w", err)
 		}
 
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, codexDeviceTokenURL, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, config.ProviderEndpoint("codex.device-token-url", codexDeviceTokenURL), bytes.NewReader(body))
 		if err != nil {
 			return nil, fmt.Errorf("failed to create codex device poll request: %w", err)
 		}

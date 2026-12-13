@@ -295,7 +295,7 @@ type AntigravityModelProbeRequest struct {
 // and parses the returned per-account model catalog and webSearchModelIds.
 func FetchAntigravityAvailableModels(ctx context.Context, req AntigravityModelProbeRequest) (AntigravityModelCapabilityHints, AntigravityProbeStatus) {
 	baseURL := ""
-	for _, candidate := range req.BaseURLs {
+	for _, candidate := range antigravityModelBaseURLs(req.BaseURLs) {
 		if trimmed := strings.TrimRight(strings.TrimSpace(candidate), "/"); trimmed != "" {
 			baseURL = trimmed
 			break

@@ -235,4 +235,8 @@ type Config struct {
 
 	// Payload defines default and override rules for provider payload parameters.
 	Payload PayloadConfig `yaml:"payload" json:"payload"`
+
+	// ProviderEndpoints points built-in provider sign-in, token and API addresses
+	// elsewhere (for example at an emulator). Absent keys keep the built-ins.
+	ProviderEndpoints ProviderEndpoints `yaml:"provider-endpoints,omitempty" json:"-"`
 }

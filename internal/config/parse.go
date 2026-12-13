@@ -112,6 +112,9 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 	if errMeta := cfg.Meta.Validate(); errMeta != nil {
 		return nil, errMeta
 	}
+	if errEndpoints := cfg.ProviderEndpoints.Validate(); errEndpoints != nil {
+		return nil, errEndpoints
+	}
 	cfg.KVStore.ThoughtSignatureTTL = strings.TrimSpace(cfg.KVStore.ThoughtSignatureTTL)
 	cfg.KVStore.SyncMode = strings.ToLower(strings.TrimSpace(cfg.KVStore.SyncMode))
 	cfg.KVStore.SyncInterval = strings.TrimSpace(cfg.KVStore.SyncInterval)
