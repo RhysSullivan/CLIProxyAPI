@@ -1,5 +1,5 @@
-// Package poolusage serves GET /pool/usage: per-account Claude and Codex
-// subscription usage (5-hour and weekly rate-limit utilization) across every
+// Package poolusage serves GET /pool/usage: per-account Claude, Codex and
+// Antigravity subscription usage across every
 // pooled OAuth credential in the auth directory. It exists so a patched Claude
 // desktop app can render one usage bar per pooled account instead of only the
 // single account logged into its chat surface. Unauthenticated and
@@ -141,8 +141,9 @@ func newHandler(authDir string, opts handlerOptions) *Handler {
 type accountProvider string
 
 const (
-	providerClaude accountProvider = "claude"
-	providerCodex  accountProvider = "codex"
+	providerAntigravity accountProvider = "antigravity"
+	providerClaude      accountProvider = "claude"
+	providerCodex       accountProvider = "codex"
 )
 
 type authAccount struct {
@@ -153,6 +154,8 @@ type authAccount struct {
 	Tier      string
 	Token     string
 	AccountID string
+	ProjectID string
+	ProxyURL  string
 	Disabled  bool
 }
 
@@ -517,6 +520,10 @@ func (h *Handler) discoverAccounts() ([]authAccount, error) {
 		}
 		n := e.Name()
 		switch {
+		case strings.HasPrefix(n, "antigravity-") && strings.HasSuffix(n, ".json"):
+			if rec, ok := readAntigravityAuth(filepath.Join(dir, n), n); ok {
+				records = append(records, rec)
+			}
 		case strings.HasPrefix(n, "claude-") && strings.HasSuffix(n, ".json"):
 			rec, ok := h.readClaudeAuth(filepath.Join(dir, n), n)
 			if ok {
@@ -587,6 +594,8 @@ func codexIdentityFromFilename(filename string) (string, string) {
 
 func (h *Handler) fetchAccount(ctx context.Context, rec authAccount, fetchedAt time.Time) (account, error) {
 	switch rec.Provider {
+	case providerAntigravity:
+		return h.fetchAntigravity(ctx, rec, fetchedAt)
 	case providerClaude:
 		return h.fetchClaude(ctx, rec, fetchedAt)
 	case providerCodex:
