@@ -200,7 +200,8 @@
           "./internal/auth/codex/...",
           "./internal/auth/antigravity/...",
           "./internal/poolusage/...",
-          "./internal/runtime/executor/..."
+          "./internal/runtime/executor/...",
+          "./sdk/auth/..."
         ]
       ]
     }
