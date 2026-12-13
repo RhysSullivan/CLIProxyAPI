@@ -1,5 +1,5 @@
-// Package poolusage serves GET /pool/usage: per-account Claude and Codex
-// subscription usage (5-hour and weekly rate-limit utilization) across every
+// Package poolusage serves GET /pool/usage: per-account Claude, Codex and
+// Antigravity subscription usage across every
 // pooled OAuth credential in the auth directory. It exists so a patched Claude
 // desktop app can render one usage bar per pooled account instead of only the
 // single account logged into its chat surface. Unauthenticated and
@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -66,8 +67,7 @@ type Handler struct {
 	randMu sync.Mutex
 	rand   *rand.Rand
 
-	stopCh   chan struct{}
-	stopOnce sync.Once
+	cancel context.CancelFunc
 }
 
 type handlerOptions struct {
@@ -111,6 +111,7 @@ func newHandler(authDir string, opts handlerOptions) *Handler {
 	if now == nil {
 		now = time.Now
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	h := &Handler{
 		manager:       opts.manager,
 		authDir:       authDir,
@@ -123,7 +124,7 @@ func newHandler(authDir string, opts handlerOptions) *Handler {
 		now:           now,
 		accounts:      make(map[string]*accountState),
 		rand:          rand.New(rand.NewSource(now().UnixNano())),
-		stopCh:        make(chan struct{}),
+		cancel:        cancel,
 	}
 	if opts.stagger == 0 && opts.jitter == 0 && opts.startLoop {
 		h.stagger = accountRefreshStagger
@@ -133,7 +134,8 @@ func newHandler(authDir string, opts handlerOptions) *Handler {
 		log.Warnf("[pool-usage] seed accounts: %v", err)
 	}
 	if opts.startLoop {
-		go h.refreshLoop()
+		go h.refreshLoop(ctx, providerClaude, providerCodex)
+		go h.refreshLoop(ctx, providerAntigravity)
 	}
 	return h
 }
@@ -141,8 +143,9 @@ func newHandler(authDir string, opts handlerOptions) *Handler {
 type accountProvider string
 
 const (
-	providerClaude accountProvider = "claude"
-	providerCodex  accountProvider = "codex"
+	providerAntigravity accountProvider = "antigravity"
+	providerClaude      accountProvider = "claude"
+	providerCodex       accountProvider = "codex"
 )
 
 type authAccount struct {
@@ -153,6 +156,8 @@ type authAccount struct {
 	Tier      string
 	Token     string
 	AccountID string
+	ProjectID string
+	ProxyURL  string
 	Disabled  bool
 }
 
@@ -227,7 +232,9 @@ func (h *Handler) Stop() {
 	if h == nil {
 		return
 	}
-	h.stopOnce.Do(func() { close(h.stopCh) })
+	if h.cancel != nil {
+		h.cancel()
+	}
 }
 
 // Handle serves GET /pool/usage from the in-memory cache only.
@@ -372,27 +379,29 @@ func (h *Handler) seedAccounts() error {
 	return nil
 }
 
-func (h *Handler) refreshLoop() {
-	h.refreshDue(context.Background(), true)
+// Run the Google catalog probe independently so a slow response cannot
+// block subscription refreshes or Claude cooldown reconciliation.
+func (h *Handler) refreshLoop(ctx context.Context, providers ...accountProvider) {
+	h.refreshDue(ctx, true, providers...)
 	ticker := time.NewTicker(h.refreshEvery)
 	defer ticker.Stop()
 	for {
 		select {
-		case <-h.stopCh:
+		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			h.refreshDue(context.Background(), false)
+			h.refreshDue(ctx, false, providers...)
 		}
 	}
 }
 
-func (h *Handler) refreshDue(ctx context.Context, force bool) {
+func (h *Handler) refreshDue(ctx context.Context, force bool, providers ...accountProvider) {
 	records, err := h.discoverAccounts()
 	if err != nil {
 		log.Warnf("[pool-usage] discover accounts: %v", err)
 		return
 	}
-	due := h.syncAccounts(records, h.now(), force)
+	due := h.syncAccounts(records, h.now(), force, providers...)
 	sort.Slice(due, func(i, j int) bool { return due[i].Filename < due[j].Filename })
 	for i, rec := range due {
 		if i > 0 {
@@ -412,20 +421,26 @@ func (h *Handler) refreshDue(ctx context.Context, force bool) {
 	}
 }
 
-func (h *Handler) syncAccounts(records []authAccount, now time.Time, force bool) []authAccount {
+func (h *Handler) syncAccounts(records []authAccount, now time.Time, force bool, providers ...accountProvider) []authAccount {
 	current := make(map[string]authAccount, len(records))
 	for _, rec := range records {
 		current[rec.Filename] = rec
 	}
 
 	h.mu.Lock()
-	for name := range h.accounts {
+	for name, state := range h.accounts {
+		if len(providers) > 0 && !slices.Contains(providers, state.Meta.Provider) {
+			continue
+		}
 		if _, ok := current[name]; !ok {
 			delete(h.accounts, name)
 		}
 	}
 	due := make([]authAccount, 0, len(records))
 	for _, rec := range records {
+		if len(providers) > 0 && !slices.Contains(providers, rec.Provider) {
+			continue
+		}
 		st := h.accounts[rec.Filename]
 		if st == nil {
 			st = &accountState{Backoff: h.refreshEvery}
@@ -458,8 +473,6 @@ func (h *Handler) waitStagger(ctx context.Context) bool {
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-		return false
-	case <-h.stopCh:
 		return false
 	case <-timer.C:
 		return true
@@ -517,6 +530,10 @@ func (h *Handler) discoverAccounts() ([]authAccount, error) {
 		}
 		n := e.Name()
 		switch {
+		case strings.HasPrefix(n, "antigravity-") && strings.HasSuffix(n, ".json"):
+			if rec, ok := readAntigravityAuth(filepath.Join(dir, n), n); ok {
+				records = append(records, rec)
+			}
 		case strings.HasPrefix(n, "claude-") && strings.HasSuffix(n, ".json"):
 			rec, ok := h.readClaudeAuth(filepath.Join(dir, n), n)
 			if ok {
@@ -587,6 +604,8 @@ func codexIdentityFromFilename(filename string) (string, string) {
 
 func (h *Handler) fetchAccount(ctx context.Context, rec authAccount, fetchedAt time.Time) (account, error) {
 	switch rec.Provider {
+	case providerAntigravity:
+		return h.fetchAntigravity(ctx, rec, fetchedAt)
 	case providerClaude:
 		return h.fetchClaude(ctx, rec, fetchedAt)
 	case providerCodex:

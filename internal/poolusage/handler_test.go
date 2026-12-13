@@ -596,12 +596,11 @@ func (f *poolUsageFakeUpstream) handle(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Antigravity (and other non-Claude/Codex) OAuth files share the auth dir; pool
-// usage must skip them rather than poll or report them.
-func TestAntigravityAuthFilesAreIgnored(t *testing.T) {
+func TestDisabledAndUnrelatedAuthFilesAreIgnored(t *testing.T) {
 	authDir := t.TempDir()
 	writeAuthFile(t, authDir, "antigravity-user@example.com.json", `{
 		"type": "antigravity",
+        "disabled": true,
 		"email": "user@example.com",
 		"access_token": "ya29.test",
 		"refresh_token": "1//test"
@@ -610,6 +609,8 @@ func TestAntigravityAuthFilesAreIgnored(t *testing.T) {
 		"email": "claude@example.com",
 		"access_token": "claude-token"
 	}`)
+	writeAuthFile(t, authDir, "antigravity-wrong.json", `{"type":"other","email":"unrelated@example.test"}`)
+	writeAuthFile(t, authDir, "other.json", `{"type":"other","email":"unrelated@example.test"}`)
 	h := newHandler(authDir, handlerOptions{startLoop: false})
 	records, err := h.discoverAccounts()
 	if err != nil {
