@@ -294,6 +294,18 @@ type AntigravityModelProbeRequest struct {
 // FetchAntigravityAvailableModels performs a single-shot POST /v1internal:fetchAvailableModels request
 // and parses the returned per-account model catalog and webSearchModelIds.
 func FetchAntigravityAvailableModels(ctx context.Context, req AntigravityModelProbeRequest) (AntigravityModelCapabilityHints, AntigravityProbeStatus) {
+	data, status := fetchAntigravityCatalog(ctx, req)
+	if status != AntigravityProbeStatusSuccess {
+		return AntigravityModelCapabilityHints{}, status
+	}
+	hints, ok := ParseAntigravityModelCapabilityHints(data)
+	if !ok {
+		return AntigravityModelCapabilityHints{}, AntigravityProbeStatusTransientError
+	}
+	return hints, AntigravityProbeStatusSuccess
+}
+
+func fetchAntigravityCatalog(ctx context.Context, req AntigravityModelProbeRequest) ([]byte, AntigravityProbeStatus) {
 	baseURL := ""
 	for _, candidate := range req.BaseURLs {
 		if trimmed := strings.TrimRight(strings.TrimSpace(candidate), "/"); trimmed != "" {
@@ -302,11 +314,11 @@ func FetchAntigravityAvailableModels(ctx context.Context, req AntigravityModelPr
 		}
 	}
 	if baseURL == "" {
-		return AntigravityModelCapabilityHints{}, AntigravityProbeStatusTransientError
+		return nil, AntigravityProbeStatusTransientError
 	}
 	accessToken := strings.TrimSpace(req.AccessToken)
 	if accessToken == "" {
-		return AntigravityModelCapabilityHints{}, AntigravityProbeStatusAuthError
+		return nil, AntigravityProbeStatusAuthError
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -324,7 +336,7 @@ func FetchAntigravityAvailableModels(ctx context.Context, req AntigravityModelPr
 	} else {
 		transport, errProxy := newAntigravityProbeTransport(req.ProxyURL)
 		if errProxy != nil {
-			return AntigravityModelCapabilityHints{}, AntigravityProbeStatusTransientError
+			return nil, AntigravityProbeStatusTransientError
 		}
 		if transport != nil {
 			client.Transport = transport
@@ -338,7 +350,7 @@ func FetchAntigravityAvailableModels(ctx context.Context, req AntigravityModelPr
 	}
 	httpReq, errReq := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+AntigravityModelsPath, bytes.NewReader(doc.Bytes()))
 	if errReq != nil {
-		return AntigravityModelCapabilityHints{}, AntigravityProbeStatusTransientError
+		return nil, AntigravityProbeStatusTransientError
 	}
 	userAgent := strings.TrimSpace(req.UserAgent)
 	if userAgent == "" {
@@ -350,7 +362,7 @@ func FetchAntigravityAvailableModels(ctx context.Context, req AntigravityModelPr
 
 	resp, errDo := client.Do(httpReq)
 	if errDo != nil {
-		return AntigravityModelCapabilityHints{}, AntigravityProbeStatusTransientError
+		return nil, AntigravityProbeStatusTransientError
 	}
 	defer func() {
 		if errClose := resp.Body.Close(); errClose != nil {
@@ -362,7 +374,7 @@ func FetchAntigravityAvailableModels(ctx context.Context, req AntigravityModelPr
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrBytes))
 		rpcErr, hasRPC := antigravity.ParseGoogleInBandRPCError(errBody)
 		if hasRPC && rpcErr.HasStrictDenial {
-			return AntigravityModelCapabilityHints{}, classifyStrictDenialProbeStatus(resp.StatusCode, rpcErr)
+			return nil, classifyStrictDenialProbeStatus(resp.StatusCode, rpcErr)
 		}
 		isScope := hasRPC && rpcErr.IsScopeInsufficientForHTTPStatus(resp.StatusCode)
 		if !isScope && !hasRPC && resp.StatusCode == http.StatusForbidden &&
@@ -370,18 +382,18 @@ func FetchAntigravityAvailableModels(ctx context.Context, req AntigravityModelPr
 			isScope = true
 		}
 		if resp.StatusCode == http.StatusForbidden && hasRPC && rpcErr.IsLocationNotEligible {
-			return AntigravityModelCapabilityHints{}, AntigravityProbeStatusLocationNotEligible
+			return nil, AntigravityProbeStatusLocationNotEligible
 		}
-		return AntigravityModelCapabilityHints{}, classifyGoogleRPCProbeStatus(resp.StatusCode, rpcErr.Code, rpcErr.Status, isScope)
+		return nil, classifyGoogleRPCProbeStatus(resp.StatusCode, rpcErr.Code, rpcErr.Status, isScope)
 	}
 	const maxCatalogBytes = 8 << 20
 	data, errRead := io.ReadAll(io.LimitReader(resp.Body, maxCatalogBytes+1))
 	if errRead != nil || len(data) > maxCatalogBytes {
-		return AntigravityModelCapabilityHints{}, AntigravityProbeStatusTransientError
+		return nil, AntigravityProbeStatusTransientError
 	}
 	if rpcErr, hasErr := antigravity.ParseGoogleInBandRPCError(data); hasErr {
 		if rpcErr.HasStrictDenial {
-			return AntigravityModelCapabilityHints{}, classifyStrictDenialProbeStatus(0, rpcErr)
+			return nil, classifyStrictDenialProbeStatus(0, rpcErr)
 		}
 		isScope := false
 		if rpcErr.IsScopeInsufficient {
@@ -389,15 +401,11 @@ func FetchAntigravityAvailableModels(ctx context.Context, req AntigravityModelPr
 			isScope = rpcErr.IsScopeInsufficientForHTTPStatus(mappedStatus)
 		}
 		if rpcErr.IsLocationNotEligible && (rpcErr.Code == http.StatusForbidden || rpcErr.Code == 7 || strings.EqualFold(rpcErr.Status, "PERMISSION_DENIED")) {
-			return AntigravityModelCapabilityHints{}, AntigravityProbeStatusLocationNotEligible
+			return nil, AntigravityProbeStatusLocationNotEligible
 		}
-		return AntigravityModelCapabilityHints{}, classifyGoogleRPCProbeStatus(0, rpcErr.Code, rpcErr.Status, isScope)
+		return nil, classifyGoogleRPCProbeStatus(0, rpcErr.Code, rpcErr.Status, isScope)
 	}
-	hints, ok := ParseAntigravityModelCapabilityHints(data)
-	if !ok {
-		return AntigravityModelCapabilityHints{}, AntigravityProbeStatusTransientError
-	}
-	return hints, AntigravityProbeStatusSuccess
+	return data, AntigravityProbeStatusSuccess
 }
 
 func newAntigravityProbeTransport(proxyURL string) (*http.Transport, error) {
