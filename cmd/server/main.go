@@ -625,6 +625,7 @@ func run() (exitStatus int) {
 
 	// Set the log level based on the configuration.
 	util.SetLogLevel(cfg)
+	config.SetProviderEndpoints(cfg.ProviderEndpoints)
 
 	if resolvedAuthDir, errResolveAuthDir := util.ResolveAuthDir(cfg.AuthDir); errResolveAuthDir != nil {
 		logStartupErrorf("failed to resolve auth directory: %v", errResolveAuthDir)

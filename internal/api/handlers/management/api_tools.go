@@ -550,7 +550,7 @@ func (h *Handler) refreshAntigravityOAuthAccessToken(ctx context.Context, auth *
 		return "", fmt.Errorf("antigravity refresh token missing")
 	}
 
-	tokenURL := strings.TrimSpace(antigravityOAuthTokenURL)
+	tokenURL := config.ProviderEndpoint("antigravity.token-url", strings.TrimSpace(antigravityOAuthTokenURL))
 	if tokenURL == "" {
 		tokenURL = "https://oauth2.googleapis.com/token"
 	}

@@ -731,7 +731,7 @@ func IsV8ConfigLayout(root *yaml.Node) bool {
 	}
 	root = expandConfigAliases(root)
 	sections := v8AllowedRoots()
-	for _, shared := range []string{"api-keys", "plugins", "quota-exceeded", "routing", "client"} {
+	for _, shared := range []string{"api-keys", "plugins", "quota-exceeded", "routing", "client", "provider-endpoints"} {
 		delete(sections, shared)
 	}
 	for i := 0; i < len(root.Content); i += 2 {
@@ -767,7 +767,7 @@ func IsV8ConfigLayout(root *yaml.Node) bool {
 }
 
 func v8AllowedRoots() map[string]bool {
-	allowed := map[string]bool{"models": true, "config-version": true, "api-keys": true, "plugins": true, "quota-exceeded": true, "client": true}
+	allowed := map[string]bool{"models": true, "config-version": true, "api-keys": true, "plugins": true, "quota-exceeded": true, "client": true, "provider-endpoints": true}
 	for _, path := range v8Paths {
 		section, _, _ := strings.Cut(path.current, ".")
 		allowed[section] = true
@@ -1279,6 +1279,9 @@ func ValidateV8Config(data []byte) error {
 	}
 	if errMeta := cfg.Meta.Validate(); errMeta != nil {
 		return errMeta
+	}
+	if errEndpoints := cfg.ProviderEndpoints.Validate(); errEndpoints != nil {
+		return errEndpoints
 	}
 	if errKVStore := cfg.KVStore.Validate(); errKVStore != nil {
 		return errKVStore

@@ -536,7 +536,7 @@ func codexCredsForRequest(ctx context.Context, a *cliproxyauth.Auth, clientHeade
 	if codexUseSIWCForRequest(ctx, a, clientHeaders...) {
 		apiKey = codexSIWCAccessToken(a)
 		if strings.TrimSpace(baseURL) == "" {
-			baseURL = defaultOpenAISIWCBaseURL
+			baseURL = config.ProviderEndpoint("codex.siwc-api-base-url", defaultOpenAISIWCBaseURL)
 		}
 		return
 	}

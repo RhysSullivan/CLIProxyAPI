@@ -519,7 +519,7 @@ func (s *Server) codexAlphaSearch(c *gin.Context) {
 		if accountID, ok := current.Metadata["account_id"].(string); ok && strings.TrimSpace(accountID) != "" {
 			headers.Set("Chatgpt-Account-Id", accountID)
 		}
-		upstreamURL := "https://chatgpt.com/backend-api/codex/alpha/search"
+		upstreamURL := config.ProviderEndpoint("codex.api-base-url", "https://chatgpt.com/backend-api/codex") + "/alpha/search"
 		requestBody := upstreamRequestBody
 		// API-key Alpha Search reuses normal credential-aware model resolution so
 		// CPA routing prefixes and model aliases are not forwarded upstream.

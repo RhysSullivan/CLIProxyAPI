@@ -48,7 +48,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		return nil, errSIWC
 	}
 	if baseURL == "" {
-		baseURL = "https://chatgpt.com/backend-api/codex"
+		baseURL = config.ProviderEndpoint("codex.api-base-url", "https://chatgpt.com/backend-api/codex")
 	}
 
 	reporter := helps.NewExecutorUsageReporter(ctx, e, baseModel, auth)

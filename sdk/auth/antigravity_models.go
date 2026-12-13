@@ -307,7 +307,7 @@ func FetchAntigravityAvailableModels(ctx context.Context, req AntigravityModelPr
 
 func fetchAntigravityCatalog(ctx context.Context, req AntigravityModelProbeRequest) ([]byte, AntigravityProbeStatus) {
 	baseURL := ""
-	for _, candidate := range req.BaseURLs {
+	for _, candidate := range antigravityModelBaseURLs(req.BaseURLs) {
 		if trimmed := strings.TrimRight(strings.TrimSpace(candidate), "/"); trimmed != "" {
 			baseURL = trimmed
 			break

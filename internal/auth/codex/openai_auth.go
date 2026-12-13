@@ -94,7 +94,7 @@ func (o *CodexAuth) GenerateAuthURL(state string, pkceCodes *PKCECodes) (string,
 		"codex_cli_simplified_flow":  {"true"},
 	}
 
-	authURL := fmt.Sprintf("%s?%s", AuthURL, params.Encode())
+	authURL := fmt.Sprintf("%s?%s", config.ProviderEndpoint("codex.auth-url", AuthURL), params.Encode())
 	return authURL, nil
 }
 
@@ -125,7 +125,7 @@ func (o *CodexAuth) ExchangeCodeForTokensWithRedirect(ctx context.Context, code,
 		"code_verifier": {pkceCodes.CodeVerifier},
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", TokenURL, strings.NewReader(data.Encode()))
+	req, err := http.NewRequestWithContext(ctx, "POST", config.ProviderEndpoint("codex.token-url", TokenURL), strings.NewReader(data.Encode()))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create token request: %w", err)
 	}
@@ -238,7 +238,7 @@ func (o *CodexAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken 
 		"scope":         {"openid profile email"},
 	}
 
-	req, errReq := http.NewRequestWithContext(ctx, "POST", TokenURL, strings.NewReader(data.Encode()))
+	req, errReq := http.NewRequestWithContext(ctx, "POST", config.ProviderEndpoint("codex.token-url", TokenURL), strings.NewReader(data.Encode()))
 	if errReq != nil {
 		return nil, &RefreshPreSendError{Stage: "request-create", Cause: errReq}
 	}

@@ -1138,7 +1138,7 @@ func (o *AntigravityAuth) BuildAuthURLWithPKCE(state, redirectURI, codeChallenge
 		params.Set("code_challenge", trimmedChallenge)
 		params.Set("code_challenge_method", "S256")
 	}
-	return AuthEndpoint + "?" + params.Encode()
+	return config.ProviderEndpoint("antigravity.auth-url", AuthEndpoint) + "?" + params.Encode()
 }
 
 // ExchangeCodeForTokens exchanges an authorization code for access and refresh tokens.
@@ -1159,7 +1159,7 @@ func (o *AntigravityAuth) ExchangeCodeForTokensWithPKCE(ctx context.Context, cod
 		data.Set("code_verifier", trimmedVerifier)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, TokenEndpoint, strings.NewReader(data.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, config.ProviderEndpoint("antigravity.token-url", TokenEndpoint), strings.NewReader(data.Encode()))
 	if err != nil {
 		return nil, fmt.Errorf("antigravity token exchange: create request: %w", err)
 	}
@@ -1227,7 +1227,7 @@ func (o *AntigravityAuth) fetchUserInfo(ctx context.Context, accessToken string,
 	if accessToken == "" {
 		return userInfo{}, fmt.Errorf("antigravity userinfo: missing access token")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, UserInfoEndpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, config.ProviderEndpoint("antigravity.userinfo-url", UserInfoEndpoint), nil)
 	if err != nil {
 		return userInfo{}, fmt.Errorf("antigravity userinfo: create request: %w", err)
 	}
