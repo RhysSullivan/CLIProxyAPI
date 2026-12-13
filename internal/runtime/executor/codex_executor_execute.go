@@ -144,7 +144,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		return resp, errSIWC
 	}
 	if baseURL == "" {
-		baseURL = "https://chatgpt.com/backend-api/codex"
+		baseURL = config.ProviderEndpoint("codex.api-base-url", "https://chatgpt.com/backend-api/codex")
 	}
 
 	reporter := helps.NewExecutorUsageReporter(ctx, e, baseModel, auth)
@@ -481,7 +481,7 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 		return resp, errSIWC
 	}
 	if baseURL == "" {
-		baseURL = "https://chatgpt.com/backend-api/codex"
+		baseURL = config.ProviderEndpoint("codex.api-base-url", "https://chatgpt.com/backend-api/codex")
 	}
 
 	reporter := helps.NewExecutorUsageReporter(ctx, e, baseModel, auth)

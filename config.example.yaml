@@ -1540,6 +1540,41 @@ plugins:
       config-object:
         mode: "safe"
 
+# Optional provider address overrides, for pointing sign-in, token, account-info
+# and model API traffic at a provider emulator. Every key is optional; an absent
+# key keeps the built-in address, and an absent section changes nothing. Values
+# must be absolute http:// or https:// URLs. Keys ending in "-url" are full URLs
+# used verbatim; keys ending in "-base-url" are bases the proxy appends its usual
+# paths to (for example <claude.api-base-url>/v1/messages). Plain http:// is
+# accepted for emulators on loopback or a private network; Claude OAuth calls to
+# an http:// override skip the uTLS fingerprint. Credentials with their own
+# base-url keep it. Startup logs one line listing every active override.
+# The same section is accepted in legacy files.
+# provider-endpoints:
+#   claude:
+#     auth-url: "https://claude.ai/oauth/authorize"
+#     token-url: "https://platform.claude.com/v1/oauth/token"
+#     refresh-token-url: "https://platform.claude.com/v1/oauth/token"
+#     profile-url: "https://api.anthropic.com/api/oauth/profile"
+#     roles-url: "https://api.anthropic.com/api/oauth/claude_cli/roles"
+#     api-base-url: "https://api.anthropic.com"
+#     usage-base-url: "https://api.anthropic.com"         # pool usage; POOL_USAGE_ANTHROPIC_BASE_URL wins
+#   codex:
+#     auth-url: "https://auth.openai.com/oauth/authorize"
+#     token-url: "https://auth.openai.com/oauth/token"   # code exchange and refresh, incl. device flow
+#     device-user-code-url: "https://auth.openai.com/api/accounts/deviceauth/usercode"
+#     device-token-url: "https://auth.openai.com/api/accounts/deviceauth/token"
+#     device-verification-url: "https://auth.openai.com/codex/device"
+#     siwc-authorize-url: "https://auth.openai.com/api/accounts/authorize"
+#     siwc-token-url: "https://auth.openai.com/api/accounts/oauth/token"
+#     api-base-url: "https://chatgpt.com/backend-api/codex"
+#     siwc-api-base-url: "https://api.openai.com/v1"
+#     usage-base-url: "https://chatgpt.com/backend-api"   # pool usage; POOL_USAGE_CODEX_BASE_URL wins
+#   antigravity:
+#     auth-url: "https://accounts.google.com/o/oauth2/v2/auth"
+#     token-url: "https://oauth2.googleapis.com/token"
+#     userinfo-url: "https://www.googleapis.com/oauth2/v2/userinfo?alt=json"
+
 # Legacy compatibility reference (comments only; not part of this v8 template).
 # Old files and /v0/management still work without a v8 write. Existing legacy-only
 # fields remain in their old locations until a successful v8 configuration write.

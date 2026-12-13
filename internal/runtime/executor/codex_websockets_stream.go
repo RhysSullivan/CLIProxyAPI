@@ -962,9 +962,9 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 	useSIWC := codexUseSIWCForRequest(ctx, auth, opts.Headers)
 	if baseURL == "" {
 		if useSIWC {
-			baseURL = defaultOpenAISIWCBaseURL
+			baseURL = config.ProviderEndpoint("codex.siwc-api-base-url", defaultOpenAISIWCBaseURL)
 		} else {
-			baseURL = "https://chatgpt.com/backend-api/codex"
+			baseURL = config.ProviderEndpoint("codex.api-base-url", "https://chatgpt.com/backend-api/codex")
 		}
 	}
 	var err error

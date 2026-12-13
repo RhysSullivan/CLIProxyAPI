@@ -108,7 +108,7 @@ func (e *CodexExecutor) executeOpenAIImage(ctx context.Context, auth *cliproxyau
 	}
 
 	if baseURL == "" {
-		baseURL = "https://chatgpt.com/backend-api/codex"
+		baseURL = config.ProviderEndpoint("codex.api-base-url", "https://chatgpt.com/backend-api/codex")
 	}
 
 	mainModel := e.resolveGPTImage2BaseModel()
@@ -221,7 +221,7 @@ func (e *CodexExecutor) executeOpenAIImageStream(ctx context.Context, auth *clip
 	}
 
 	if baseURL == "" {
-		baseURL = "https://chatgpt.com/backend-api/codex"
+		baseURL = config.ProviderEndpoint("codex.api-base-url", "https://chatgpt.com/backend-api/codex")
 	}
 
 	mainModel := e.resolveGPTImage2BaseModel()
@@ -366,7 +366,7 @@ func (e *CodexExecutor) executeDirectOpenAIImage(ctx context.Context, auth *clip
 
 	apiKey, baseURL := codexCredsForRequest(ctx, auth)
 	if baseURL == "" {
-		baseURL = "https://chatgpt.com/backend-api/codex"
+		baseURL = config.ProviderEndpoint("codex.api-base-url", "https://chatgpt.com/backend-api/codex")
 	}
 
 	reporter := helps.NewExecutorUsageReporter(ctx, e, model, auth)
@@ -439,7 +439,7 @@ func (e *CodexExecutor) executeDirectOpenAIImageStream(ctx context.Context, auth
 
 	apiKey, baseURL := codexCredsForRequest(ctx, auth)
 	if baseURL == "" {
-		baseURL = "https://chatgpt.com/backend-api/codex"
+		baseURL = config.ProviderEndpoint("codex.api-base-url", "https://chatgpt.com/backend-api/codex")
 	}
 
 	reporter := helps.NewExecutorUsageReporter(ctx, e, model, auth)

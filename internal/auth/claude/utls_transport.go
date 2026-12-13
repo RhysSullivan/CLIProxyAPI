@@ -247,8 +247,16 @@ func (t *utlsRoundTripper) dialTLSContext(ctx context.Context, network, addr str
 }
 
 func (t *utlsRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL != nil && req.URL.Scheme == "http" {
+		// Plain-HTTP targets only exist through provider-endpoints overrides
+		// (emulators on loopback or a private network); they carry no TLS, so
+		// the uTLS profile does not apply and they are dialed directly.
+		return claudeOAuthPlainTransport.RoundTrip(req)
+	}
 	return t.transport.RoundTrip(req)
 }
+
+var claudeOAuthPlainTransport = &http.Transport{}
 
 func (t *utlsRoundTripper) CloseIdleConnections() {
 	t.transport.CloseIdleConnections()
