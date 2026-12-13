@@ -191,7 +191,7 @@
         "claude-cooldown-reconciliation"
       ],
       "droppable": true,
-      "description": "Optional provider-endpoints: section in config.yaml overrides the Claude, Codex and Antigravity sign-in, token, refresh, profile, device-flow, SIWC, model API and pool-usage base URLs, so the proxy can be pointed at emulated providers. With the section absent behaviour is unchanged. Overrides are installed at startup and on config reload (pool-usage URLs are read per request) and one startup line lists every active override. Claude OAuth to an http:// override uses a plain transport; uTLS is unchanged for https. Owned by the emulators lane of homebase.",
+      "description": "Optional provider-endpoints: section in config.yaml overrides the Claude, Codex and Antigravity sign-in, token, refresh, profile, device-flow, SIWC, model API, Antigravity model catalog (antigravity.model-base-url) and pool-usage base URLs, so the proxy can be pointed at emulated providers. With the section absent behaviour is unchanged. Overrides carrying credentials or a fragment are rejected, as are -base-url keys with a query. Overrides are installed at startup and on config reload (pool-usage URLs are read per request) and one startup line lists every active override with its URL. Claude OAuth to an http:// override uses a plain transport; uTLS is unchanged for https. Owned by the emulators lane of homebase.",
       "verify": [
         [
           "go-test-against-upstream",
