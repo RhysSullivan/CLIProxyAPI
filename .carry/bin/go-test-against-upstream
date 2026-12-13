@@ -1,0 +1,160 @@
+#!/usr/bin/env bun
+// go-test-against-upstream [go test flags] [packages]
+//
+// A Carry check for a Go fork: passes when the working tree has no test failure
+// that pristine upstream, at the commit the patches sit on, does not also have.
+// No test is skipped: every named package runs in full on the working tree.
+//
+// 1. `go test -json` the arguments in the working tree.
+// 2. Re-run each failing test up to twice; one that passes on a re-run is flaky
+//    and reported, not counted.
+// 3. Run the tests that still fail on upstream's tree (`git archive` of the
+//    base, in a temporary directory). The base is the newest first-parent
+//    ancestor of HEAD without a `Patch-Id:` trailer: upstream, in a Carry
+//    stack, a patch candidate and a repair worktree alike.
+// 4. Exit 1 if any failure remains that upstream does not have. Upstream's own
+//    failures are named in the output.
+//
+// The summary is printed last because Carry keeps the tail of a check's output.
+// Runs are sequential: some upstream tests (mDNS discovery) collide when two
+// test binaries run on one host at once.
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+const reruns = 2;
+const args = process.argv.slice(2);
+const packageArgs = args.filter((arg) => !arg.startsWith("-"));
+const flagArgs = args.filter((arg) => arg.startsWith("-"));
+
+type Failure = { pkg: string; test?: string; output: string[] };
+const key = (f: { pkg: string; test?: string }) => (f.test ? `${f.pkg} ${f.test}` : `${f.pkg} (package)`);
+
+const run = (cmd: string, argv: string[], cwd: string, options: { input?: Buffer; binary?: boolean } = {}) => {
+  const result = spawnSync(cmd, argv, {
+    cwd,
+    input: options.input,
+    maxBuffer: 1 << 30,
+    encoding: options.binary ? "buffer" : "utf8",
+  });
+  if (result.error) throw result.error;
+  return result;
+};
+
+const git = (cwd: string, ...argv: string[]) => {
+  const result = run("git", argv, cwd);
+  if (result.status !== 0) throw new Error(`git ${argv.join(" ")}: ${result.stderr}`);
+  return String(result.stdout).trim();
+};
+
+/** Failing tests and subtests, and packages that failed with no failing test. */
+const goTest = (cwd: string, argv: string[]) => {
+  const result = run("go", ["test", "-json", ...flagArgs, ...argv], cwd);
+  const outputs = new Map<string, string[]>();
+  const failed = new Map<string, Failure>();
+  const stray: string[] = [];
+  for (const line of String(result.stdout).split("\n")) {
+    if (!line.startsWith("{")) {
+      if (line.trim()) stray.push(line);
+      continue;
+    }
+    const event = JSON.parse(line) as { Action: string; Package?: string; Test?: string; Output?: string };
+    if (!event.Package) continue;
+    const id = key({ pkg: event.Package, test: event.Test });
+    if (event.Action === "output" && event.Output) outputs.set(id, [...(outputs.get(id) ?? []), event.Output]);
+    if (event.Action === "fail") failed.set(id, { pkg: event.Package, test: event.Test, output: outputs.get(id) ?? [] });
+  }
+  const all = [...failed.values()];
+  for (const [id, f] of failed) {
+    // A package fails whenever one of its tests does: keep it only when no test failed.
+    if (!f.test && all.some((g) => g.pkg === f.pkg && g.test)) failed.delete(id);
+    // A subtest's failure fails its parent: keep the parent only when no subtest failed.
+    if (f.test && all.some((g) => g.pkg === f.pkg && g.test?.startsWith(`${f.test}/`))) failed.delete(id);
+  }
+  if (result.status !== 0 && failed.size === 0)
+    failed.set("(go test)", { pkg: "(go test)", output: [String(result.stderr), ...stray] });
+  return failed;
+};
+
+const escape = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Re-run `failures` in `cwd`, one `go test` per package and top-level test (a
+ * package that failed without a failing test runs whole); return those that
+ * fail again, with their new output.
+ */
+const rerun = (cwd: string, failures: Failure[]) => {
+  const again: Failure[] = [];
+  const groups = Map.groupBy(failures, (f) => JSON.stringify([f.pkg, f.test?.split("/")[0] ?? ""]));
+  for (const list of groups.values()) {
+    const { pkg, test } = list[0]!;
+    const top = test?.split("/")[0];
+    const result = goTest(cwd, ["-count=1", ...(top === undefined ? [] : [`-run=^${escape(top)}$`]), pkg]);
+    for (const f of list) {
+      const hit = f.test ? result.get(key(f)) : [...result.values()].find((r) => r.pkg === pkg);
+      if (hit) again.push({ ...f, output: hit.output });
+    }
+  }
+  return again;
+};
+
+const root = git(process.cwd(), "rev-parse", "--show-toplevel");
+const base = (() => {
+  const log = git(root, "log", "--first-parent", "--format=%H %(trailers:key=Patch-Id,valueonly,separator=%x2C)", "HEAD");
+  for (const record of log.split("\n")) {
+    const [sha, ...patch] = record.trim().split(" ");
+    if (sha && patch.join("").trim() === "") return sha;
+  }
+  throw new Error("no ancestor of HEAD without a Patch-Id trailer");
+})();
+const modulePath = /^module\s+(\S+)/m.exec(await Bun.file(path.join(root, "go.mod")).text())?.[1] ?? "";
+
+const first = [...goTest(process.cwd(), packageArgs.length > 0 ? packageArgs : ["./..."]).values()];
+// `go test` itself failed (bad arguments, no module): nothing to re-run or compare.
+const added: Failure[] = first.filter((f) => f.pkg === "(go test)");
+let remaining = first.filter((f) => f.pkg !== "(go test)");
+const flaky: Failure[] = [];
+for (let i = 0; i < reruns && remaining.length > 0; i++) {
+  const again = rerun(process.cwd(), remaining);
+  const againKeys = new Set(again.map(key));
+  flaky.push(...remaining.filter((f) => !againKeys.has(key(f))));
+  remaining = again;
+}
+
+const upstreamToo: Failure[] = [];
+if (remaining.length > 0) {
+  const dir = mkdtempSync(path.join(tmpdir(), "go-test-upstream-"));
+  try {
+    const tar = run("git", ["archive", "--format=tar", base], root, { binary: true });
+    if (tar.status !== 0) throw new Error(`git archive ${base}: ${tar.stderr}`);
+    const unpack = run("tar", ["-x", "-C", dir], root, { input: tar.stdout as Buffer });
+    if (unpack.status !== 0) throw new Error(`tar: ${unpack.stderr}`);
+    // Only packages upstream has: a package the patches add cannot fail upstream.
+    const inUpstream = (pkg: string) => {
+      const sub = pkg === modulePath ? "" : pkg.startsWith(`${modulePath}/`) ? pkg.slice(modulePath.length + 1) : undefined;
+      return sub !== undefined && existsSync(path.join(dir, sub));
+    };
+    const upstreamFails = new Set(
+      rerun(path.join(dir, path.relative(root, process.cwd())), remaining.filter((f) => inUpstream(f.pkg))).map(key),
+    );
+    for (const f of remaining) (upstreamFails.has(key(f)) ? upstreamToo : added).push(f);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const list = (title: string, failures: Failure[], withOutput = false) => {
+  if (failures.length === 0) return;
+  console.log(`${title}:`);
+  for (const f of failures) {
+    console.log(`  ${key(f)}`);
+    if (withOutput) for (const line of f.output.slice(-15)) console.log(`      ${line.trimEnd()}`);
+  }
+};
+console.log(`go test ${args.join(" ") || "./..."} against upstream ${base.slice(0, 12)}`);
+list("Failing on upstream too, not caused by the patches", upstreamToo);
+list("Flaky (failed, then passed on a re-run)", flaky);
+list("New failures (upstream passes them)", added, true);
+console.log(added.length === 0 ? "PASS: no failure that upstream does not also have" : `FAIL: ${added.length} new failure(s)`);
+process.exit(added.length === 0 ? 0 : 1);

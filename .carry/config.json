@@ -8,6 +8,10 @@
     "remote": "origin",
     "branch": "carry/published"
   },
+  "repair": {
+    "model": "anthropic/claude-opus-5-5",
+    "maxTurns": 16
+  },
   "patches": [
     {
       "id": "no-remote-updaters",
@@ -15,8 +19,7 @@
       "description": "Pinned personal build: StartAutoUpdater never downloads the management control panel asset from GitHub, and the service never starts the Antigravity Hub version updater, so Antigravity requests keep reporting the embedded fallback version and changelist. The service test asserts the Hub manifest is never fetched.",
       "verify": [
         [
-          "go",
-          "test",
+          "go-test-against-upstream",
           "./internal/managementasset/...",
           "./sdk/cliproxy"
         ]
@@ -25,11 +28,10 @@
     {
       "id": "codex-catalog-pins",
       "branch": "carry/patches/codex-catalog-pins",
-      "description": "Keep models this build ships in its embedded catalogs (gpt-daybreak-blue-latest, gpt-daybreak-red-latest and gpt-6.3-astra in every Codex tier of models.json and in codex_client_models.json) when a remote catalog refresh lacks them. Remote definitions win as soon as they are published; the Claude pin list exists but is empty. Tests cover the merge helpers and the real publication path of both catalog updaters.",
+      "description": "Keep models this build ships (gpt-daybreak-blue-latest and gpt-daybreak-red-latest on every Codex tier, gpt-6.3-astra on the paid tiers, all three in the Codex client catalog) in every catalog that becomes active: the embedded one at startup, a remote refresh, or a local file. The pins live only in internal/registry/models/pinned_models.json and are merged in by id (per tier) or slug, only when the catalog lacks the model, so a definition in the catalog always wins and nothing is listed twice. Never edit upstream's models.json or codex_client_models.json for a pin. When upstream publishes a pinned model, its definition takes over and the pin can be removed. Tests cover the pins file, the merge, the active catalogs (each pin once, no duplicate id or slug, never empty) and the publication path of both catalog updaters.",
       "verify": [
         [
-          "go",
-          "test",
+          "go-test-against-upstream",
           "./internal/registry/..."
         ]
       ]
@@ -40,8 +42,7 @@
       "description": "Claude Code and Claude Desktop model discovery drops model IDs that do not look Anthropic unless they carry an anthropic_family_tier. The Claude-format model list tags OpenAI-owned chat models (not image models) as haiku (mini/nano/lite/spark) or sonnet so they appear in the picker; requests still carry the real model ID.",
       "verify": [
         [
-          "go",
-          "test",
+          "go-test-against-upstream",
           "./internal/registry/..."
         ]
       ]
@@ -52,8 +53,7 @@
       "description": "Every OpenAI Responses request translated to Codex gets service_tier \"priority\" (fast mode) whatever the client sent, because the Codex desktop app hides its tier selector for custom providers. \"ultrafast\" is the one tier a client may still choose. Translator, websocket routing-hint and image routing tests expect the forced tier.",
       "verify": [
         [
-          "go",
-          "test",
+          "go-test-against-upstream",
           "./internal/translator/codex/...",
           "./internal/runtime/executor/..."
         ]
@@ -65,8 +65,7 @@
       "description": "An interrupt that arrives for an OpenAI Responses HTTP stream after its websocket forwarder has claimed the turn is still honoured: the websocket input path records the interrupt state and the forwarder stops the stream, with tests for the HTTP interrupt state and claimed-interrupt cases.",
       "verify": [
         [
-          "go",
-          "test",
+          "go-test-against-upstream",
           "./sdk/api/handlers/openai/..."
         ]
       ]
@@ -80,8 +79,7 @@
       ],
       "verify": [
         [
-          "go",
-          "test",
+          "go-test-against-upstream",
           "./internal/thinking/...",
           "./internal/client/codex/models/..."
         ]
@@ -96,8 +94,7 @@
       ],
       "verify": [
         [
-          "go",
-          "test",
+          "go-test-against-upstream",
           "./internal/client/codex/models/..."
         ]
       ]
@@ -108,8 +105,7 @@
       "description": "Track Claude Code affinity sessions' prompt-cache TTL and cache token counts through a usage plugin fed by a session ID and inbound cache TTL carried on the request context, and serve them unauthenticated (tailnet-gated, like /healthz) at GET /cache-status for the CacheWatch menu bar app.",
       "verify": [
         [
-          "go",
-          "test",
+          "go-test-against-upstream",
           "./internal/cachestatus/...",
           "./sdk/cliproxy/usage/...",
           "./sdk/api/handlers",
@@ -123,8 +119,7 @@
       "description": "Clients such as Claude Code (Bun runtime) send HEAD / to check the endpoint is reachable before calling /v1/messages; answer 200.",
       "verify": [
         [
-          "go",
-          "test",
+          "go-test-against-upstream",
           "./internal/api"
         ]
       ]
@@ -135,8 +130,7 @@
       "description": "Add the usage-aware selector: Claude accounts are picked from cached usage snapshots to preserve Fable allowance and spread 5-hour and weekly load; other providers (including Antigravity, alone or behind session affinity) round-robin and skip cooling auths. The manager passes a usage snapshot provider to selectors that accept one. usage-aware becomes the default strategy in the service and management API, and config saves keep an explicit round-robin while dropping only the usage-aware default.",
       "verify": [
         [
-          "go",
-          "test",
+          "go-test-against-upstream",
           "./sdk/cliproxy/auth/...",
           "./sdk/cliproxy",
           "./internal/config/...",
@@ -154,8 +148,7 @@
       ],
       "verify": [
         [
-          "go",
-          "test",
+          "go-test-against-upstream",
           "./internal/poolusage/...",
           "./internal/api"
         ]
@@ -170,8 +163,7 @@
       ],
       "verify": [
         [
-          "go",
-          "test",
+          "go-test-against-upstream",
           "./sdk/cliproxy/auth/...",
           "./internal/poolusage/..."
         ]
@@ -186,8 +178,7 @@
       ],
       "verify": [
         [
-          "go",
-          "test",
+          "go-test-against-upstream",
           "./internal/poolusage/...",
           "./sdk/auth/..."
         ]
@@ -203,8 +194,7 @@
       "description": "Optional provider-endpoints: section in config.yaml overrides the Claude, Codex and Antigravity sign-in, token, refresh, profile, device-flow, SIWC, model API and pool-usage base URLs, so the proxy can be pointed at emulated providers. With the section absent behaviour is unchanged. Overrides are installed at startup and on config reload (pool-usage URLs are read per request) and one startup line lists every active override. Claude OAuth to an http:// override uses a plain transport; uTLS is unchanged for https. Owned by the emulators lane of homebase.",
       "verify": [
         [
-          "go",
-          "test",
+          "go-test-against-upstream",
           "./internal/config/...",
           "./internal/auth/claude/...",
           "./internal/auth/codex/...",
@@ -222,8 +212,7 @@
       "./..."
     ],
     [
-      "go",
-      "test",
+      "go-test-against-upstream",
       "./..."
     ]
   ]
