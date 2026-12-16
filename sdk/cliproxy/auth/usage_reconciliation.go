@@ -4,6 +4,8 @@ import (
 	"context"
 	"math"
 	"time"
+
+	"github.com/MoeForge/moego/ojson"
 )
 
 const quotaRevalidationGrace = 2 * time.Minute
@@ -46,6 +48,29 @@ func (m *Manager) ReconcileCodexUsage(ctx context.Context, authID, accessToken, 
 	return m.releaseRecoveredQuota(ctx, "codex", authID, accessToken, accountID, startedAt, time.Now())
 }
 
+// Billing and Subscription Sharing failures also produce credential-scoped
+// 429s. The subscription windows cannot confirm recovery from those errors.
+func codexPlanLimit(err *Error) bool {
+	if err == nil || !ojson.Valid(err.Message) {
+		return false
+	}
+	found := false
+	for _, prefix := range []string{"", "error.", "body.error.", "response.error."} {
+		switch ojson.Get(err.Message, prefix+"code").String() {
+		case "", "usage_limit_reached":
+		default:
+			return false
+		}
+		switch ojson.Get(err.Message, prefix+"type").String() {
+		case "usage_limit_reached":
+			found = true
+		case "insufficient_quota":
+			return false
+		}
+	}
+	return found
+}
+
 func (m *Manager) releaseRecoveredQuota(ctx context.Context, provider, authID, accessToken, accountID string, startedAt, now time.Time) bool {
 	if m == nil || authID == "" || accessToken == "" || startedAt.IsZero() || startedAt.After(now) || now.Sub(startedAt) > usageObservationMaxAge {
 		return false
@@ -55,10 +80,11 @@ func (m *Manager) releaseRecoveredQuota(ctx context.Context, provider, authID, a
 	m.mu.Lock()
 	auth := m.auths[authID]
 	if auth == nil || auth.Provider != provider || auth.Disabled || auth.Status == StatusDisabled || hasUnauthorizedAuthFailure(auth) ||
-		authOuterAccessToken(auth) != accessToken || (provider == "codex" && authMetadataString(auth, "account_id") != accountID) ||
+		authOuterAccessToken(auth) != accessToken ||
 		!auth.Quota.Exceeded || auth.Quota.Reason != "credential_quota" || !auth.Quota.NextRecoverAt.After(now) ||
 		auth.UpdatedAt.IsZero() || startedAt.Sub(auth.UpdatedAt) < quotaRevalidationGrace ||
-		(auth.LastError != nil && auth.LastError.HTTPStatus != 429) {
+		(auth.LastError != nil && auth.LastError.HTTPStatus != 429) ||
+		(provider == "codex" && (authMetadataString(auth, "account_id") != accountID || !codexPlanLimit(auth.LastError))) {
 		m.mu.Unlock()
 		return false
 	}
