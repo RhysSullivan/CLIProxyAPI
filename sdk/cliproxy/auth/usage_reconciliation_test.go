@@ -166,3 +166,34 @@ func TestClaudeUsageReconciliationRejectsUnsafeObservations(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexUsageReleasesOnlyMatchingPlanLimits(t *testing.T) {
+	ctx := context.Background()
+	const id = "codex-usage-test.json"
+	now := time.Now()
+	m := NewManager(nil, nil, nil)
+	if _, err := m.Register(ctx, &Auth{ID: id, Provider: "codex", Metadata: map[string]any{"access_token": "test-token", "account_id": "workspace"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range []string{
+		`{"error":{"type":"insufficient_quota"}}`,
+		`{"error":{"type":"invalid_request_error","code":"subscription_sharing_usage_limit_exceeded"}}`,
+		`{"error":{"type":"usage_limit_reached","code":"credit_balance_exhausted"}}`,
+		`{}`,
+		`{"error":{"type":"usage_limit_reached"}}`,
+	} {
+		m.mu.Lock()
+		a := m.auths[id]
+		a.UpdatedAt = now.Add(-time.Hour)
+		a.Quota = QuotaState{Exceeded: true, Reason: "credential_quota", NextRecoverAt: now.Add(time.Hour)}
+		a.LastError = &Error{HTTPStatus: 429, Message: message}
+		m.mu.Unlock()
+		if m.ReconcileCodexUsage(ctx, id, "test-token", "other-workspace", now) || m.ReconcileCodexUsage(ctx, id, "old-token", "workspace", now) {
+			t.Fatal("different credential released the quota")
+		}
+		want := message == `{"error":{"type":"usage_limit_reached"}}`
+		if got := m.ReconcileCodexUsage(ctx, id, "test-token", "workspace", now); got != want {
+			t.Fatalf("released=%t for %s, want %t", got, message, want)
+		}
+	}
+}
