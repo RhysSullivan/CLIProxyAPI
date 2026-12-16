@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-const claudeQuotaRevalidationGrace = 2 * time.Minute
-const claudeUsageObservationMaxAge = 5 * time.Minute
+const quotaRevalidationGrace = 2 * time.Minute
+const usageObservationMaxAge = 5 * time.Minute
 
 // ClaudeUsageObservation is a successful, uncached usage request. AccessToken
 // binds it to the credential that was queried; it must never be logged or saved.
@@ -31,18 +31,33 @@ func (m *Manager) ReconcileClaudeUsage(ctx context.Context, observation ClaudeUs
 }
 
 func (m *Manager) reconcileClaudeUsage(ctx context.Context, observation ClaudeUsageObservation, now time.Time) bool {
-	if m == nil || observation.AuthID == "" || observation.AccessToken == "" ||
-		observation.StartedAt.IsZero() || observation.StartedAt.After(now) || now.Sub(observation.StartedAt) > claudeUsageObservationMaxAge ||
-		!claudeSessionHasCapacity(observation) || !healthyClaudeUsage(observation.SevenDayUtil) {
+	if !claudeSessionHasCapacity(observation) || !healthyClaudeUsage(observation.SevenDayUtil) {
 		return false
 	}
-	releaseMutation := m.lockAuthMutation(observation.AuthID)
+	return m.releaseRecoveredQuota(ctx, "claude", observation.AuthID, observation.AccessToken, "", observation.StartedAt, now)
+}
+
+// ReconcileCodexUsage takes a fresh capacity confirmation from /wham/usage.
+// A token can span multiple workspaces, so bind the report to both identities.
+func (m *Manager) ReconcileCodexUsage(ctx context.Context, authID, accessToken, accountID string, startedAt time.Time) bool {
+	if accountID == "" {
+		return false
+	}
+	return m.releaseRecoveredQuota(ctx, "codex", authID, accessToken, accountID, startedAt, time.Now())
+}
+
+func (m *Manager) releaseRecoveredQuota(ctx context.Context, provider, authID, accessToken, accountID string, startedAt, now time.Time) bool {
+	if m == nil || authID == "" || accessToken == "" || startedAt.IsZero() || startedAt.After(now) || now.Sub(startedAt) > usageObservationMaxAge {
+		return false
+	}
+	releaseMutation := m.lockAuthMutation(authID)
 	defer releaseMutation()
 	m.mu.Lock()
-	auth := m.auths[observation.AuthID]
-	if auth == nil || auth.Provider != "claude" || auth.Disabled || auth.Status == StatusDisabled || hasUnauthorizedAuthFailure(auth) ||
-		authOuterAccessToken(auth) != observation.AccessToken || !auth.Quota.Exceeded || auth.Quota.Reason != "credential_quota" ||
-		!auth.Quota.NextRecoverAt.After(now) || auth.UpdatedAt.IsZero() || observation.StartedAt.Sub(auth.UpdatedAt) < claudeQuotaRevalidationGrace ||
+	auth := m.auths[authID]
+	if auth == nil || auth.Provider != provider || auth.Disabled || auth.Status == StatusDisabled || hasUnauthorizedAuthFailure(auth) ||
+		authOuterAccessToken(auth) != accessToken || (provider == "codex" && authMetadataString(auth, "account_id") != accountID) ||
+		!auth.Quota.Exceeded || auth.Quota.Reason != "credential_quota" || !auth.Quota.NextRecoverAt.After(now) ||
+		auth.UpdatedAt.IsZero() || startedAt.Sub(auth.UpdatedAt) < quotaRevalidationGrace ||
 		(auth.LastError != nil && auth.LastError.HTTPStatus != 429) {
 		m.mu.Unlock()
 		return false
