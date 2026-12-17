@@ -8617,3 +8617,63 @@ func TestForwardResponsesWebsocketDuplexErrorClassificationAfterResponseCreated(
 		}
 	})
 }
+
+type codexPlanExecutor struct {
+	websocketAuthCaptureExecutor
+	exhausted atomic.Bool
+}
+
+func (*codexPlanExecutor) Identifier() string { return "codex" }
+
+func (e *codexPlanExecutor) UsageSnapshot() []coreauth.AccountUsage {
+	now := time.Now()
+	var rows []coreauth.AccountUsage
+	for _, id := range []string{"plan-a", "plan-b"} {
+		rows = append(rows, coreauth.AccountUsage{Provider: "codex", OK: true, CodexPlan: coreauth.CodexPlanUsage{
+			AuthID: id, AccountID: id, ObservedAt: now.Add(-time.Second), ResetAt: now.Add(time.Hour),
+			HasCapacity: id == "plan-b" || !e.exhausted.Load(),
+		}})
+	}
+	return rows
+}
+
+func TestResponsesWebsocketCodexPlanBeforeCredits(t *testing.T) {
+	selector := coreauth.NewSessionAffinitySelector(&coreauth.UsageAwareSelector{})
+	defer selector.Stop()
+	manager := coreauth.NewManager(nil, selector, nil)
+	exec := &codexPlanExecutor{}
+	manager.RegisterExecutor(exec)
+	manager.SetUsageSnapshotProvider(exec)
+	for _, id := range []string{"plan-a", "plan-b"} {
+		a := &coreauth.Auth{ID: id, Provider: "codex", Status: coreauth.StatusActive, Attributes: map[string]string{"websockets": "true"}, Metadata: map[string]any{"account_id": id}}
+		if _, err := manager.Register(context.Background(), a); err != nil {
+			t.Fatal(err)
+		}
+		registry.GetGlobalRegistry().RegisterClient(id, "codex", []*registry.ModelInfo{{ID: "plan-test"}})
+		t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(id) })
+	}
+	h := NewOpenAIResponsesAPIHandler(handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager))
+	router := gin.New()
+	router.GET("/v1/responses", h.ResponsesWebsocket)
+	server := httptest.NewServer(router)
+	defer server.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/v1/responses", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	const full = `{"type":"response.create","model":"plan-test","instructions":"test","input":[{"type":"message","role":"user","content":"new turn"}]}`
+	for _, body := range []string{full, `{"type":"response.create","model":"plan-test","previous_response_id":"resp-upstream","input":[]}`, full} {
+		if err := conn.WriteMessage(websocket.TextMessage, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+		_, data, err := conn.ReadMessage()
+		if err != nil || ojson.GetBytes(data, "type").String() != wsEventTypeCompleted {
+			t.Fatalf("turn failed: %v %s", err, data)
+		}
+		exec.exhausted.Store(true)
+	}
+	if got := exec.AuthIDs(); !slices.Equal(got, []string{"plan-a", "plan-a", "plan-b"}) {
+		t.Fatalf("auths %v, want continuation on A and independent turn on B", got)
+	}
+}
