@@ -1177,6 +1177,13 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 		}
 		if executionAuthID == "" {
 			executionAuthID = observedCompactionReplayAuthID
+		} else if nativeWebsocketPassthrough && !requestRequiresCurrentUpstreamWebsocket &&
+			!observedCompactionSupported && ojson.GetBytesNoCopy(payload, "instructions").Exists() {
+			// Only a full turn carrying its own instructions can change accounts.
+			available, _ := h.responsesWebsocketAvailableAuthsForModel(modelName)
+			if h.AuthManager.ShouldReleaseCodexPin(modelName, executionAuthID, available) {
+				executionAuthID = ""
+			}
 		}
 
 		var excludedAuthIDs []string

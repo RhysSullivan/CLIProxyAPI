@@ -175,7 +175,7 @@ type account struct {
 	// fiveHourIdle records an explicit "five_hour": null in a Claude usage
 	// response: no session window is open. It feeds cooldown reconciliation only.
 	fiveHourIdle           bool
-	codexHasCapacity       bool
+	codexPlan              coreauth.CodexPlanUsage
 	Routing                *coreauth.RoutingAvailability `json:"routing,omitempty"`
 	Provider               string                        `json:"provider"`
 	Email                  string                        `json:"email"`
@@ -287,7 +287,12 @@ func (h *Handler) UsageSnapshot() []coreauth.AccountUsage {
 				break
 			}
 		}
+		plan := account.codexPlan
+		if account.Stale {
+			plan = coreauth.CodexPlanUsage{}
+		}
 		out = append(out, coreauth.AccountUsage{
+			CodexPlan:        plan,
 			Provider:         account.Provider,
 			Email:            account.Email,
 			FableAvailable:   fableAvailable,
@@ -418,7 +423,7 @@ func (h *Handler) refreshDue(ctx context.Context, force bool, providers ...accou
 		}
 		switch rec.Provider {
 		case providerCodex:
-			if a.codexHasCapacity {
+			if a.codexPlan.HasCapacity {
 				h.manager.ReconcileCodexUsage(ctx, rec.Filename, rec.Token, rec.AccountID, fetchedAt)
 			}
 		case providerClaude:
@@ -699,7 +704,7 @@ func (h *Handler) fetchCodex(ctx context.Context, rec authAccount, fetchedAt tim
 	h.applyCodexWindow(&a.SevenDayUtil, &a.SevenDayResetsAt, ojson.GetBytes(usage, "rate_limit.secondary_window"))
 	a.PrimaryWindowSeconds = ojson.GetBytes(usage, "rate_limit.primary_window.limit_window_seconds").Int()
 	a.SecondaryWindowSeconds = ojson.GetBytes(usage, "rate_limit.secondary_window.limit_window_seconds").Int()
-	a.codexHasCapacity = codexUsageHasCapacity(usage, rec.AccountID, fetchedAt)
+	a.codexPlan = codexPlanUsage(usage, rec, fetchedAt)
 	a.Scoped = codexScopedLimits(ojson.GetBytes(usage, "additional_rate_limits"))
 	a.OK = true
 	a.Stale = false
@@ -710,24 +715,42 @@ func (h *Handler) fetchCodex(ctx context.Context, rec authAccount, fetchedAt tim
 
 // A weekly-only plan reports an explicit null secondary window. Missing
 // fields or a partial report cannot confirm recovery from a prior 429.
-func codexUsageHasCapacity(usage []byte, accountID string, fetchedAt time.Time) bool {
-	if accountID == "" || !ojson.ValidBytes(usage) {
-		return false
+func codexPlanUsage(usage []byte, rec authAccount, fetchedAt time.Time) coreauth.CodexPlanUsage {
+	var unknown coreauth.CodexPlanUsage
+	if rec.AccountID == "" || !ojson.ValidBytes(usage) {
+		return unknown
 	}
 	id := ojson.GetBytes(usage, "account_id")
-	limit := ojson.GetBytes(usage, "rate_limit")
-	if id.Type != ojson.String || id.String() != accountID || limit.Get("allowed").Type != ojson.True || limit.Get("limit_reached").Type != ojson.False {
-		return false
+	if id.Type != ojson.String || id.String() != rec.AccountID {
+		return unknown
 	}
-	healthy := func(window ojson.Result) bool {
+	limit := ojson.GetBytes(usage, "rate_limit")
+	plan := coreauth.CodexPlanUsage{AuthID: rec.Filename, AccountID: rec.AccountID, ObservedAt: fetchedAt}
+	full := false
+	for _, name := range []string{"primary_window", "secondary_window"} {
+		window := limit.Get(name)
+		if name == "secondary_window" && window.Raw == "null" {
+			continue
+		}
 		used := window.Get("used_percent")
 		duration := window.Get("limit_window_seconds")
 		reset := window.Get("reset_at")
-		return used.Type == ojson.Number && used.Float() >= 0 && used.Float() < 100 &&
-			duration.Type == ojson.Number && duration.Int() > 0 && reset.Type == ojson.Number && reset.Int() > fetchedAt.Unix()
+		if used.Type != ojson.Number || used.Float() < 0 || used.Float() > 100 ||
+			duration.Type != ojson.Number || duration.Int() <= 0 || reset.Type != ojson.Number || reset.Int() <= fetchedAt.Unix() {
+			return unknown
+		}
+		full = full || used.Float() == 100
+		if plan.ResetAt.IsZero() || reset.Int() < plan.ResetAt.Unix() {
+			plan.ResetAt = time.Unix(reset.Int(), 0)
+		}
 	}
-	secondary := limit.Get("secondary_window")
-	return healthy(limit.Get("primary_window")) && (secondary.Raw == "null" || healthy(secondary))
+	allowed, reached := limit.Get("allowed").Type, limit.Get("limit_reached").Type
+	if !full && allowed == ojson.True && reached == ojson.False {
+		plan.HasCapacity = true
+	} else if !full || allowed != ojson.False || reached != ojson.True {
+		return unknown
+	}
+	return plan
 }
 
 func (h *Handler) applyCodexWindow(util **float64, resetsAt *string, window ojson.Result) {

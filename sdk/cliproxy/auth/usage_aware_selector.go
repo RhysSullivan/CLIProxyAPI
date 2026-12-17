@@ -12,6 +12,7 @@ import (
 
 // AccountUsage is the minimal usage snapshot a selector needs for account choice.
 type AccountUsage struct {
+	CodexPlan        CodexPlanUsage
 	Provider         string
 	Email            string
 	FableAvailable   bool
@@ -34,7 +35,7 @@ type UsageAwareSnapshotSetter interface {
 	SetUsageSnapshotProvider(UsageSnapshotProvider)
 }
 
-// UsageAwareSelector routes Claude accounts to preserve Fable allowance.
+// UsageAwareSelector preserves Claude Fable allowance and prefers included Codex usage.
 type UsageAwareSelector struct {
 	mu       sync.RWMutex
 	provider UsageSnapshotProvider
@@ -60,19 +61,18 @@ func (s *UsageAwareSelector) SetUsageSnapshotProvider(provider UsageSnapshotProv
 	s.mu.Unlock()
 }
 
-// Pick selects an auth using cached usage for Claude Fable/non-Fable routing.
+// Pick selects an auth using the latest usage observations.
 func (s *UsageAwareSelector) Pick(ctx context.Context, provider, model string, opts cliproxyexecutor.Options, auths []*Auth) (*Auth, error) {
 	if s == nil {
 		return (&RoundRobinSelector{}).Pick(ctx, provider, model, opts, auths)
 	}
 	now := time.Now()
-	available, err := getAvailableAuths(auths, provider, model, now)
+	available, err := getSelectorAvailableAuths(ctx, auths, provider, model, now)
 	if err != nil {
 		return nil, err
 	}
-	available = preferCodexWebsocketAuths(ctx, provider, available)
 	if !allClaudeAuths(available) {
-		return s.rr.Pick(ctx, provider, model, opts, auths)
+		return s.rr.Pick(ctx, provider, model, opts, s.preferCodexPlans(available, now))
 	}
 
 	s.mu.RLock()

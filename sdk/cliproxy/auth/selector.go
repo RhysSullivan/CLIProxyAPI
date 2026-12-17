@@ -1951,6 +1951,7 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 	if err != nil && !s.rebindNeverForModel(model) && !isKeepalive {
 		return nil, err
 	}
+	available = s.preferCodexPlans(available, model, now)
 	fallbackAuths := highestPriorityAuths(available)
 
 	modelKey := canonicalModelKey(model)
@@ -2626,6 +2627,7 @@ func (s *SessionAffinitySelector) pickLCP(ctx context.Context, provider, model s
 		return nil, true, errAvailable
 	}
 
+	available = s.preferCodexPlans(available, model, now)
 	preferExactModel := s.hasPerModelRebindNever()
 	var agNamespace string
 	if lcpProvider == "mixed" || (preferExactModel && lcpProvider == "antigravity") {
