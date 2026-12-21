@@ -23,9 +23,10 @@ var modelsURLs = []string{
 
 // Models released before the shared remote catalog updates remain available from
 // this binary's verified embedded catalog. Remote definitions win as soon as
-// they exist, so this is only a narrow launch-window bridge. Empty while the
-// remote catalog carries every Claude model this build ships.
-var pinnedEmbeddedClaudeModelIDs = map[string]struct{}{}
+// they exist, so this is only a narrow launch-window bridge.
+var pinnedEmbeddedClaudeModelIDs = map[string]struct{}{
+	"claude-opus-5-6": {},
+}
 
 // Codex models absent from the shared remote catalog: the daybreak models are
 // gated by account entitlement (Trusted Access for Cyber), and gpt-6.3-astra
