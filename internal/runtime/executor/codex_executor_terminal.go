@@ -402,7 +402,29 @@ func newCodexStatusErrWithHeadersAndCooling(statusCode int, headers http.Header,
 			err.retryAfter = retryAfter
 		}
 	}
+	err.retryAfter = codexBurstRetryAfter(body, err.retryAfter)
 	return err
+}
+
+// codexBurstLimitCooldown rests an account after a burst refusal that names no
+// usable retry time. The limit clears within seconds, so a longer rest would
+// only push the load onto the other accounts.
+const codexBurstLimitCooldown = 3 * time.Second
+
+// isCodexBurstLimitError reports Codex's short limit on requests in flight or
+// per moment. The account's plan allowance is not used up.
+func isCodexBurstLimitError(errorBody []byte) bool {
+	return strings.EqualFold(codexErrorCodeOf(errorBody), "route_rate_limit_exceeded")
+}
+
+// codexBurstRetryAfter gives every burst refusal a positive retry time, so the
+// next request goes to another account instead of straight back to this one.
+func codexBurstRetryAfter(errorBody []byte, hint *time.Duration) *time.Duration {
+	if !isCodexBurstLimitError(errorBody) || (hint != nil && *hint > 0) {
+		return hint
+	}
+	cooldown := codexBurstLimitCooldown
+	return &cooldown
 }
 
 func classifyCodexStatusError(statusCode int, body []byte) []byte {
@@ -528,6 +550,9 @@ func codexErrorCodeOf(errorBody []byte) string {
 // capacity codes keeps its existing handling, so a generic
 // rate_limit_exceeded rejection is never downgraded by message text.
 func isCodexTransientCapacityError(errorBody []byte) bool {
+	if isCodexBurstLimitError(errorBody) {
+		return true
+	}
 	if code := codexErrorCodeOf(errorBody); code != "" &&
 		!strings.EqualFold(code, "turn_rate_limit_exceeded") &&
 		!strings.EqualFold(code, "model_at_capacity") &&

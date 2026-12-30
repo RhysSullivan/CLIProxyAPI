@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -122,7 +124,33 @@ func transientRateLimitRetryAfter(now time.Time, retryAfter *time.Duration, disa
 	if retryAfter != nil && *retryAfter == 0 {
 		return time.Time{}
 	}
+	// disable_cooling keeps an account from being held for minutes. A rest of a
+	// few seconds is what lets the other accounts take their share, so it still
+	// applies.
+	if disableCooling && retryAfter != nil && *retryAfter > 0 && *retryAfter <= maxRestWithCoolingDisabled {
+		return now.Add(*retryAfter)
+	}
 	return recoverableFailureRetryAfterWithHint(now, retryAfter, disableCooling)
+}
+
+// maxRestWithCoolingDisabled is the longest rest after a transient refusal that
+// an account with disable_cooling still takes.
+const maxRestWithCoolingDisabled = 10 * time.Second
+
+// codexBulkRetryWait lets interactive Codex sessions go first after a refusal.
+// They hold a websocket; bulk clients send single HTTP requests, and only those
+// wait a little longer. Nothing is delayed while an account has room, because
+// then there is no wait to extend.
+func codexBulkRetryWait(ctx context.Context, providers []string, err error, wait, maxWait time.Duration) time.Duration {
+	if wait <= 0 || cliproxyexecutor.DownstreamWebsocket(ctx) || statusCodeFromError(err) != http.StatusTooManyRequests ||
+		!slices.Contains(providers, "codex") {
+		return wait
+	}
+	wait += time.Second + rand.N(2*time.Second)
+	if maxWait > 0 && wait > maxWait {
+		return maxWait
+	}
+	return wait
 }
 
 func recoverableFailureRetryAfterWithHint(now time.Time, retryAfter *time.Duration, disableCooling bool) time.Time {

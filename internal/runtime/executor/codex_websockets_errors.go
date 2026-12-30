@@ -123,6 +123,7 @@ func parseCodexWebsocketErrorWithCooling(payload []byte, modelLevelCooling bool)
 			statusError.retryAfter = retryAfter
 		}
 	}
+	statusError.retryAfter = codexBurstRetryAfter(out, statusError.retryAfter)
 	return statusErrWithHeaders{
 		statusErr: statusError,
 		headers:   headers,
