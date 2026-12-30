@@ -72,7 +72,7 @@ func (s *UsageAwareSelector) Pick(ctx context.Context, provider, model string, o
 		return nil, err
 	}
 	if !allClaudeAuths(available) {
-		return s.rr.Pick(ctx, provider, model, opts, s.preferCodexPlans(available, now))
+		return s.rr.Pick(ctx, provider, model, opts, s.balanceCodexPlans(s.preferCodexPlans(available, now), now))
 	}
 
 	s.mu.RLock()

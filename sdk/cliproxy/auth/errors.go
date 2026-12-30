@@ -50,6 +50,11 @@ const ErrorCodeTransientRateLimit = "transient_rate_limit"
 
 const transientRateLimitErrorCode = ErrorCodeTransientRateLimit
 
+// codexBurstLimitErrorCode is the transient refusal that Codex gives to a burst
+// of requests. It is handled like any transient refusal, with two additions of
+// its own: see codex_burst.go.
+const codexBurstLimitErrorCode = "codex_burst_limit"
+
 // ErrorCodeCredentialQuota marks a rate-limit/quota refusal that applies to the
 // entire credential across all models rather than only the reporting model.
 const ErrorCodeCredentialQuota = "credential_quota"

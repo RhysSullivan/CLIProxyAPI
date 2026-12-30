@@ -740,6 +740,7 @@ func codexPlanUsage(usage []byte, rec authAccount, fetchedAt time.Time) coreauth
 			return unknown
 		}
 		full = full || used.Float() == 100
+		plan.UsedPercent = max(plan.UsedPercent, used.Float())
 		if plan.ResetAt.IsZero() || reset.Int() < plan.ResetAt.Unix() {
 			plan.ResetAt = time.Unix(reset.Int(), 0)
 		}

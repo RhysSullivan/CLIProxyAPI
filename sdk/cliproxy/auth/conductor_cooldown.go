@@ -6,12 +6,10 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
 	"runtime"
-	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -124,38 +122,7 @@ func transientRateLimitRetryAfter(now time.Time, retryAfter *time.Duration, disa
 	if retryAfter != nil && *retryAfter == 0 {
 		return time.Time{}
 	}
-	// disable_cooling keeps an account from being held for minutes. A rest of a
-	// few seconds is what lets the other accounts take their share, so it still
-	// applies.
-	if disableCooling && retryAfter != nil && *retryAfter > 0 && *retryAfter <= maxRestWithCoolingDisabled {
-		return now.Add(*retryAfter)
-	}
 	return recoverableFailureRetryAfterWithHint(now, retryAfter, disableCooling)
-}
-
-// maxRestWithCoolingDisabled is the longest rest after a transient refusal that
-// an account with disable_cooling still takes.
-const maxRestWithCoolingDisabled = 10 * time.Second
-
-// codexRetryWait spaces out the rounds after every account refused a Codex
-// request. Each request waits its own random time, longer after each round, so
-// waiting requests do not all return at once. Interactive sessions hold a
-// websocket and go first; bulk clients send single HTTP requests and wait up to
-// twice as long. Nothing waits while an account has room: then no round fails.
-func codexRetryWait(ctx context.Context, providers []string, err error, attempt int, wait, maxWait time.Duration) time.Duration {
-	if statusCodeFromError(err) != http.StatusTooManyRequests || !slices.Contains(providers, "codex") {
-		return wait
-	}
-	step := time.Second << min(max(attempt, 0), 3)
-	own := step/2 + rand.N(step/2)
-	if !cliproxyexecutor.DownstreamWebsocket(ctx) {
-		own += rand.N(step)
-	}
-	wait = max(wait, own)
-	if maxWait > 0 && wait > maxWait {
-		return maxWait
-	}
-	return wait
 }
 
 func recoverableFailureRetryAfterWithHint(now time.Time, retryAfter *time.Duration, disableCooling bool) time.Time {
@@ -2521,7 +2488,7 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 						// is written and the quota exponential backoff never moves;
 						// a still-live genuine quota deadline is left untouched and
 						// keeps blocking through the generic retry branches below.
-						next := transientRateLimitRetryAfter(now, result.RetryAfter, disableCooling)
+						next := transientRateLimitRetryAfter(now, result.RetryAfter, disableCooling && !isShortCodexBurstRest(result.Error, result.RetryAfter))
 						ownModelNonQuotaDeadline = next
 						if isForceResult {
 							ownModelForceDeadline = next
@@ -4044,6 +4011,7 @@ func resultErrorFromError(err error) *Error {
 		// cannot downgrade whole-credential exhaustion.
 		switch strings.ToLower(strings.TrimSpace(resultErr.Code)) {
 		case transientRateLimitErrorCode,
+			codexBurstLimitErrorCode,
 			requestScopedErrorCode,
 			streamTruncatedErrorCode,
 			connectionLifecycleErrorCode,
@@ -4059,6 +4027,9 @@ func resultErrorFromError(err error) *Error {
 		// 429 status so MarkResult cools only the reporting model until the
 		// provider retry hint instead of recording quota exhaustion.
 		resultErr.Code = transientRateLimitErrorCode
+		if isCodexBurstLimitError(err) {
+			resultErr.Code = codexBurstLimitErrorCode
+		}
 	case isExplicitModelNotFoundError(err, ""):
 		if resultErr.Code == "" || resultErr.Code == requestScopedErrorCode {
 			resultErr.Code = "model_not_found"
@@ -4824,14 +4795,14 @@ func isTransientRateLimitError(err error) bool {
 		return true
 	}
 	var authErr *Error
-	if errors.As(err, &authErr) && authErr != nil && authErr.Code == transientRateLimitErrorCode {
+	if errors.As(err, &authErr) && authErr != nil && isTransientRateLimitResultError(authErr) {
 		return true
 	}
 	return false
 }
 
 func isTransientRateLimitResultError(err *Error) bool {
-	return err != nil && err.Code == transientRateLimitErrorCode
+	return err != nil && (err.Code == transientRateLimitErrorCode || err.Code == codexBurstLimitErrorCode)
 }
 
 func isCredentialScopedError(err error) bool {
@@ -5718,7 +5689,7 @@ func applyAuthFailureState(auth *Auth, resultErr *Error, retryAfter *time.Durati
 	} else if isTransientRateLimitResultError(resultErr) && statusCode == http.StatusTooManyRequests {
 		// Without a model key the transient capacity rejection degrades to an
 		// auth-level transient cooldown (issue 7017), never quota exhaustion.
-		next := transientRateLimitRetryAfter(now, retryAfter, disableCooling)
+		next := transientRateLimitRetryAfter(now, retryAfter, disableCooling && !isShortCodexBurstRest(resultErr, retryAfter))
 		ownAuthNonQuotaDeadline = next
 		if isForceAuth {
 			ownAuthForceDeadline = next

@@ -487,6 +487,8 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 	}
 
 	defaultRequestRetry, maxRetryCredentials, maxWait := m.retrySettings()
+	// Rounds for the burst limit of Codex, on top of request-retry.
+	roundRetry := defaultRequestRetry
 
 	var lastErr error
 	var preferredUpstreamErr error
@@ -510,7 +512,7 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 		}
 		roundAttempted := make(map[string]struct{})
 		roundOpts := withAttemptedAuthTracker(opts, roundAttempted)
-		resp, errExec := m.executeMixedOnce(ctx, normalized, req, roundOpts, maxRetryCredentials, attempt, defaultRequestRetry)
+		resp, errExec := m.executeMixedOnce(ctx, normalized, req, roundOpts, maxRetryCredentials, attempt, roundRetry)
 		if len(roundAttempted) > 0 {
 			continuitySession.priorAttemptSeen = true
 			for authID := range roundAttempted {
@@ -589,12 +591,18 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 		if continuitySession.terminated || continuitySession.budgetExhausted {
 			break
 		}
-		wait, shouldRetry := m.shouldRetryAfterErrorWithAttempted(ctx, opts, errExec, attempt, normalized, retryModel, maxWait, -1, defaultRequestRetry, roundAttempted)
+		wait, shouldRetry := m.codexBurstRetryWait(ctx, opts, normalized, retryModel, attempt, errExec)
+		waitLimit := codexBurstMaxWait
+		if shouldRetry {
+			roundRetry = max(roundRetry, codexBurstRounds)
+		} else {
+			waitLimit = maxWait
+			wait, shouldRetry = m.shouldRetryAfterErrorWithAttempted(ctx, opts, errExec, attempt, normalized, retryModel, maxWait, -1, defaultRequestRetry, roundAttempted)
+		}
 		if !shouldRetry {
 			break
 		}
-		wait = codexRetryWait(ctx, normalized, errExec, attempt, wait, maxWait)
-		exceeded, errWait := m.waitForContinuityBoundedCooldown(ctx, continuitySession, wait, maxWait)
+		exceeded, errWait := m.waitForContinuityBoundedCooldown(ctx, continuitySession, wait, waitLimit)
 		if errWait != nil {
 			return cliproxyexecutor.Response{}, errWait
 		}
@@ -786,6 +794,8 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 	}
 
 	defaultRequestRetry, maxRetryCredentials, maxWait := m.retrySettings()
+	// Rounds for the burst limit of Codex, on top of request-retry.
+	roundRetry := defaultRequestRetry
 
 	var lastErr error
 	var preferredUpstreamErr error
@@ -825,7 +835,7 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 		roundOpts := withAttemptedAuthTracker(opts, roundAttempted)
 		continuitySession.setLastStreamContext(normalized, req.Model, opts)
 		continuitySession.setLastStreamProvider("")
-		result, errStream := m.executeStreamMixedOnce(streamCtx, normalized, req, roundOpts, maxRetryCredentials, &homeRetryLimit, attempt, defaultRequestRetry)
+		result, errStream := m.executeStreamMixedOnce(streamCtx, normalized, req, roundOpts, maxRetryCredentials, &homeRetryLimit, attempt, roundRetry)
 		if len(roundAttempted) > 0 {
 			continuitySession.priorAttemptSeen = true
 			for authID := range roundAttempted {
@@ -952,12 +962,18 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 		if continuitySession.terminated || continuitySession.budgetExhausted {
 			break
 		}
-		wait, shouldRetry := m.shouldRetryAfterErrorWithAttempted(ctx, opts, errStream, attempt, normalized, retryModel, maxWait, homeRetryLimit, defaultRequestRetry, roundAttempted)
+		wait, shouldRetry := m.codexBurstRetryWait(ctx, opts, normalized, retryModel, attempt, errStream)
+		waitLimit := codexBurstMaxWait
+		if shouldRetry {
+			roundRetry = max(roundRetry, codexBurstRounds)
+		} else {
+			waitLimit = maxWait
+			wait, shouldRetry = m.shouldRetryAfterErrorWithAttempted(ctx, opts, errStream, attempt, normalized, retryModel, maxWait, homeRetryLimit, defaultRequestRetry, roundAttempted)
+		}
 		if !shouldRetry {
 			break
 		}
-		wait = codexRetryWait(ctx, normalized, errStream, attempt, wait, maxWait)
-		exceeded, errWait := m.waitForContinuityBoundedCooldown(ctx, continuitySession, wait, maxWait)
+		exceeded, errWait := m.waitForContinuityBoundedCooldown(ctx, continuitySession, wait, waitLimit)
 		if errWait != nil {
 			return nil, errWait
 		}

@@ -1429,6 +1429,7 @@ type statusErr struct {
 	terminalUnauthorized         bool
 	streamTruncated              bool
 	transientRateLimit           bool
+	codexBurstLimit              bool
 	transientTransport           bool
 	tosViolation                 bool
 	validationRequired           bool
@@ -1467,6 +1468,9 @@ func (e statusErr) IsStreamTruncated() bool { return e.streamTruncated }
 // IsTransientRateLimit marks a transient per-model capacity/admission 429
 // that must not be recorded as credential quota exhaustion.
 func (e statusErr) IsTransientRateLimit() bool { return e.transientRateLimit }
+
+// IsCodexBurstLimit reports Codex's limit on requests at one moment.
+func (e statusErr) IsCodexBurstLimit() bool { return e.codexBurstLimit }
 
 // IsTerminalTOSViolation marks a 403 PERMISSION_DENIED carrying an ErrorInfo
 // reason=TOS_VIOLATION. The conductor must deactivate the credential rather

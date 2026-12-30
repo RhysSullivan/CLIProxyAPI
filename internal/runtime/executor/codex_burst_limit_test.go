@@ -11,7 +11,7 @@ const burstLimitBody = `{"detail":"Rate limit exceeded","error":{"code":"route_r
 func TestCodexBurstLimitRestsBrieflyAndIsNotQuota(t *testing.T) {
 	for name, headers := range map[string]http.Header{"no hint": nil, "zero hint": {"Retry-After": {"0"}}} {
 		err := newCodexStatusErrWithHeaders(http.StatusTooManyRequests, headers, []byte(burstLimitBody))
-		if !err.IsTransientRateLimit() || err.credentialScoped {
+		if !err.IsTransientRateLimit() || !err.IsCodexBurstLimit() || err.credentialScoped {
 			t.Fatalf("%s: burst refusal must be transient and not quota: %+v", name, err)
 		}
 		if err.retryAfter == nil || *err.retryAfter != codexBurstLimitCooldown {
@@ -30,8 +30,15 @@ func TestCodexBurstLimitRestsBrieflyAndIsNotQuota(t *testing.T) {
 	if !ok || hinted.RetryAfter() == nil || *hinted.RetryAfter() != codexBurstLimitCooldown {
 		t.Fatalf("websocket burst refusal must carry the same rest: %v", wsErr)
 	}
+	if burst, okBurst := wsErr.(interface{ IsCodexBurstLimit() bool }); !okBurst || !burst.IsCodexBurstLimit() {
+		t.Fatal("websocket burst refusal must be marked")
+	}
+	turn := newCodexStatusErrWithHeaders(http.StatusTooManyRequests, http.Header{"Retry-After": {"0"}}, []byte(issue7017TurnRateLimitBody))
+	if turn.IsCodexBurstLimit() || turn.retryAfter == nil || *turn.retryAfter != 0 {
+		t.Fatalf("a turn limit must keep its own immediate retry: %+v", turn)
+	}
 	generic := newCodexStatusErrWithHeaders(http.StatusTooManyRequests, nil, []byte(`{"error":{"code":"rate_limit_exceeded","message":"slow down"}}`))
-	if generic.IsTransientRateLimit() || generic.retryAfter != nil {
+	if generic.IsTransientRateLimit() || generic.IsCodexBurstLimit() || generic.retryAfter != nil {
 		t.Fatalf("other 429s must keep their handling: %+v", generic)
 	}
 }

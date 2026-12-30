@@ -11,6 +11,8 @@ type CodexPlanUsage struct {
 	AuthID, AccountID   string
 	ObservedAt, ResetAt time.Time
 	HasCapacity         bool
+	// UsedPercent is the fullest window of the plan, 0 to 100.
+	UsedPercent float64
 }
 
 type codexPlanRank int
@@ -83,6 +85,47 @@ func (s *UsageAwareSelector) preferCodexPlans(available []*Auth, now time.Time) 
 			candidates = candidates[:0]
 		}
 		if rank == best {
+			candidates = append(candidates, a)
+		}
+	}
+	return candidates
+}
+
+// codexPlanBand is how many percentage points of plan use may separate two
+// accounts before new conversations go to the emptier one.
+const codexPlanBand = 2
+
+// balanceCodexPlans gives a new conversation to an account with more of its plan
+// left, so a small plan does not run out before a large one. It must not be used
+// for a running conversation, which keeps its account and its prompt cache. When
+// the emptier account refuses, selection falls back to the others as before.
+func (s *UsageAwareSelector) balanceCodexPlans(available []*Auth, now time.Time) []*Auth {
+	if len(available) < 2 {
+		return available
+	}
+	s.mu.RLock()
+	provider := s.provider
+	s.mu.RUnlock()
+	if provider == nil {
+		return available
+	}
+	used := make(map[string]float64)
+	for _, row := range provider.UsageSnapshot() {
+		if row.OK && row.Provider == "codex" && row.CodexPlan.AuthID != "" {
+			used[row.CodexPlan.AuthID] = row.CodexPlan.UsedPercent
+		}
+	}
+	lowest := 101.0
+	for _, a := range available {
+		percent, known := used[a.ID]
+		if a.Provider != "codex" || !known {
+			return available
+		}
+		lowest = min(lowest, percent)
+	}
+	candidates := make([]*Auth, 0, len(available))
+	for _, a := range available {
+		if used[a.ID] <= lowest+codexPlanBand {
 			candidates = append(candidates, a)
 		}
 	}

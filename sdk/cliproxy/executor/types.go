@@ -446,3 +446,11 @@ type TransientRateLimitError interface {
 	error
 	IsTransientRateLimit() bool
 }
+
+// CodexBurstLimitError marks Codex's refusal of too many requests at one
+// moment. It clears within seconds. No other refusal and no other provider
+// reports it.
+type CodexBurstLimitError interface {
+	error
+	IsCodexBurstLimit() bool
+}

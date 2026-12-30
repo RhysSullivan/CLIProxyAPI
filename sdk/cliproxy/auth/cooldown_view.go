@@ -176,7 +176,7 @@ func cooldownStatusReason(message string) string {
 		return "model_not_supported"
 	case "transient upstream error":
 		return "transient_error"
-	case transientRateLimitErrorCode:
+	case transientRateLimitErrorCode, codexBurstLimitErrorCode:
 		return "transient_rate_limit"
 	default:
 		return "unknown"
