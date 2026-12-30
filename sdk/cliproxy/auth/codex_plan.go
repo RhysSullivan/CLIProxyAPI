@@ -109,23 +109,23 @@ func (s *UsageAwareSelector) balanceCodexPlans(available []*Auth, now time.Time)
 	if provider == nil {
 		return available
 	}
-	used := make(map[string]float64)
+	plans := make(map[string]CodexPlanUsage)
 	for _, row := range provider.UsageSnapshot() {
 		if row.OK && row.Provider == "codex" && row.CodexPlan.AuthID != "" {
-			used[row.CodexPlan.AuthID] = row.CodexPlan.UsedPercent
+			plans[row.CodexPlan.AuthID] = row.CodexPlan
 		}
 	}
 	lowest := 101.0
 	for _, a := range available {
-		percent, known := used[a.ID]
-		if a.Provider != "codex" || !known {
+		// Old, foreign or incomplete reports must not steer anything.
+		if a.Provider != "codex" || codexRank(a, plans[a.ID], now) != codexIncluded {
 			return available
 		}
-		lowest = min(lowest, percent)
+		lowest = min(lowest, plans[a.ID].UsedPercent)
 	}
 	candidates := make([]*Auth, 0, len(available))
 	for _, a := range available {
-		if used[a.ID] <= lowest+codexPlanBand {
+		if plans[a.ID].UsedPercent <= lowest+codexPlanBand {
 			candidates = append(candidates, a)
 		}
 	}

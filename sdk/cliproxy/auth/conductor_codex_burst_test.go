@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -95,7 +96,7 @@ type planUsage map[string]float64
 func (p planUsage) UsageSnapshot() []AccountUsage {
 	rows := make([]AccountUsage, 0, len(p))
 	for id, used := range p {
-		rows = append(rows, AccountUsage{Provider: "codex", OK: true, CodexPlan: CodexPlanUsage{AuthID: id, AccountID: id, HasCapacity: true, UsedPercent: used, ObservedAt: time.Now(), ResetAt: time.Now().Add(time.Hour)}})
+		rows = append(rows, AccountUsage{Provider: "codex", OK: true, CodexPlan: CodexPlanUsage{AuthID: id, AccountID: id, HasCapacity: true, UsedPercent: used, ObservedAt: time.Now().Add(-time.Second), ResetAt: time.Now().Add(time.Hour)}})
 	}
 	return rows
 }
@@ -132,3 +133,37 @@ func TestNewCodexConversationsFillBothPlansTogether(t *testing.T) {
 	}
 	t.Logf("conversations %v, plan used %v", count, used)
 }
+
+func TestOldPlanReportsDoNotSteerConversations(t *testing.T) {
+	auths := []*Auth{}
+	for _, id := range []string{"a", "b"} {
+		auths = append(auths, &Auth{ID: id, Provider: "codex", Status: StatusActive, Metadata: map[string]any{"account_id": id}})
+	}
+	fresh := planUsage{"a": 0, "b": 50}.UsageSnapshot()
+	for name, change := range map[string]func(*CodexPlanUsage){
+		"old":     func(p *CodexPlanUsage) { p.ObservedAt = time.Now().Add(-time.Hour) },
+		"reset":   func(p *CodexPlanUsage) { p.ResetAt = time.Now().Add(-time.Minute) },
+		"foreign": func(p *CodexPlanUsage) { p.AccountID = "someone else" },
+	} {
+		rows := slices.Clone(fresh)
+		for i := range rows {
+			if rows[i].CodexPlan.AuthID == "a" {
+				change(&rows[i].CodexPlan)
+			}
+		}
+		selector := &UsageAwareSelector{}
+		selector.SetUsageSnapshotProvider(fixedUsage(rows))
+		if got := selector.balanceCodexPlans(auths, time.Now()); len(got) != 2 {
+			t.Fatalf("%s report: %d accounts left, want both", name, len(got))
+		}
+	}
+	selector := &UsageAwareSelector{}
+	selector.SetUsageSnapshotProvider(fixedUsage(fresh))
+	if got := selector.balanceCodexPlans(auths, time.Now()); len(got) != 1 || got[0].ID != "a" {
+		t.Fatalf("fresh reports must prefer the emptier plan, got %v", got)
+	}
+}
+
+type fixedUsage []AccountUsage
+
+func (f fixedUsage) UsageSnapshot() []AccountUsage { return f }

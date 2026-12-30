@@ -596,6 +596,7 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 		if shouldRetry {
 			roundRetry = max(roundRetry, codexBurstRounds)
 		} else {
+			roundRetry = defaultRequestRetry
 			waitLimit = maxWait
 			wait, shouldRetry = m.shouldRetryAfterErrorWithAttempted(ctx, opts, errExec, attempt, normalized, retryModel, maxWait, -1, defaultRequestRetry, roundAttempted)
 		}
@@ -967,6 +968,7 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 		if shouldRetry {
 			roundRetry = max(roundRetry, codexBurstRounds)
 		} else {
+			roundRetry = defaultRequestRetry
 			waitLimit = maxWait
 			wait, shouldRetry = m.shouldRetryAfterErrorWithAttempted(ctx, opts, errStream, attempt, normalized, retryModel, maxWait, homeRetryLimit, defaultRequestRetry, roundAttempted)
 		}
