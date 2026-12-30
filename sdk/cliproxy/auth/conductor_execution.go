@@ -593,7 +593,7 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 		if !shouldRetry {
 			break
 		}
-		wait = codexBulkRetryWait(ctx, normalized, errExec, wait, maxWait)
+		wait = codexRetryWait(ctx, normalized, errExec, attempt, wait, maxWait)
 		exceeded, errWait := m.waitForContinuityBoundedCooldown(ctx, continuitySession, wait, maxWait)
 		if errWait != nil {
 			return cliproxyexecutor.Response{}, errWait
@@ -956,7 +956,7 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 		if !shouldRetry {
 			break
 		}
-		wait = codexBulkRetryWait(ctx, normalized, errStream, wait, maxWait)
+		wait = codexRetryWait(ctx, normalized, errStream, attempt, wait, maxWait)
 		exceeded, errWait := m.waitForContinuityBoundedCooldown(ctx, continuitySession, wait, maxWait)
 		if errWait != nil {
 			return nil, errWait

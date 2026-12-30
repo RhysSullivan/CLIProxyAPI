@@ -22,23 +22,27 @@ func TestTransientRestAppliesWithCoolingDisabled(t *testing.T) {
 	}
 }
 
-func TestCodexBulkRetryWaitLetsSessionsGoFirst(t *testing.T) {
+func TestCodexRetryWaitSpacesOutAndLetsSessionsGoFirst(t *testing.T) {
 	refused := &Error{HTTPStatus: http.StatusTooManyRequests, Message: "burst"}
 	bulk, session := context.Background(), cliproxyexecutor.WithDownstreamWebsocket(context.Background())
 	codex, limit := []string{"codex"}, 15*time.Second
-	if got := codexBulkRetryWait(session, codex, refused, 3*time.Second, limit); got != 3*time.Second {
-		t.Fatalf("session wait = %v, want 3s", got)
+	for attempt, step := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 8 * time.Second} {
+		for range 50 {
+			if got := codexRetryWait(session, codex, refused, attempt, 0, limit); got < step/2 || got >= step {
+				t.Fatalf("round %d: session wait = %v, want %v to %v", attempt, got, step/2, step)
+			}
+			if got := codexRetryWait(bulk, codex, refused, attempt, 0, limit); got < step/2 || got >= 2*step {
+				t.Fatalf("round %d: bulk wait = %v, want %v to %v", attempt, got, step/2, 2*step)
+			}
+		}
 	}
-	if got := codexBulkRetryWait(bulk, codex, refused, 3*time.Second, limit); got < 4*time.Second || got >= 6*time.Second {
-		t.Fatalf("bulk wait = %v, want 4s to 6s", got)
+	if got := codexRetryWait(session, codex, refused, 0, 9*time.Second, limit); got != 9*time.Second {
+		t.Fatalf("a longer account rest must win, got %v", got)
 	}
-	if got := codexBulkRetryWait(bulk, codex, refused, 0, limit); got != 0 {
-		t.Fatalf("bulk must not wait while an account has room, got %v", got)
+	if got := codexRetryWait(bulk, codex, refused, 0, 20*time.Second, limit); got != limit {
+		t.Fatalf("wait %v exceeds the limit", got)
 	}
-	if got := codexBulkRetryWait(bulk, codex, refused, 14*time.Second, limit); got > limit {
-		t.Fatalf("bulk wait %v exceeds the limit", got)
-	}
-	if got := codexBulkRetryWait(bulk, []string{"claude"}, refused, 3*time.Second, limit); got != 3*time.Second {
+	if got := codexRetryWait(bulk, []string{"claude"}, refused, 0, 3*time.Second, limit); got != 3*time.Second {
 		t.Fatalf("other providers must be unchanged, got %v", got)
 	}
 }

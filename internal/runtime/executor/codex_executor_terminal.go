@@ -407,9 +407,9 @@ func newCodexStatusErrWithHeadersAndCooling(statusCode int, headers http.Header,
 }
 
 // codexBurstLimitCooldown rests an account after a burst refusal that names no
-// usable retry time. The limit clears within seconds, so a longer rest would
-// only push the load onto the other accounts.
-const codexBurstLimitCooldown = 3 * time.Second
+// usable retry time. The limit refills continuously, so a longer rest wastes
+// room the account has again.
+const codexBurstLimitCooldown = time.Second
 
 // isCodexBurstLimitError reports Codex's short limit on requests in flight or
 // per moment. The account's plan allowance is not used up.

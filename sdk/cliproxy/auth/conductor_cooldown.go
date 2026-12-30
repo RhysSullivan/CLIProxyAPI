@@ -137,16 +137,21 @@ func transientRateLimitRetryAfter(now time.Time, retryAfter *time.Duration, disa
 // an account with disable_cooling still takes.
 const maxRestWithCoolingDisabled = 10 * time.Second
 
-// codexBulkRetryWait lets interactive Codex sessions go first after a refusal.
-// They hold a websocket; bulk clients send single HTTP requests, and only those
-// wait a little longer. Nothing is delayed while an account has room, because
-// then there is no wait to extend.
-func codexBulkRetryWait(ctx context.Context, providers []string, err error, wait, maxWait time.Duration) time.Duration {
-	if wait <= 0 || cliproxyexecutor.DownstreamWebsocket(ctx) || statusCodeFromError(err) != http.StatusTooManyRequests ||
-		!slices.Contains(providers, "codex") {
+// codexRetryWait spaces out the rounds after every account refused a Codex
+// request. Each request waits its own random time, longer after each round, so
+// waiting requests do not all return at once. Interactive sessions hold a
+// websocket and go first; bulk clients send single HTTP requests and wait up to
+// twice as long. Nothing waits while an account has room: then no round fails.
+func codexRetryWait(ctx context.Context, providers []string, err error, attempt int, wait, maxWait time.Duration) time.Duration {
+	if statusCodeFromError(err) != http.StatusTooManyRequests || !slices.Contains(providers, "codex") {
 		return wait
 	}
-	wait += time.Second + rand.N(2*time.Second)
+	step := time.Second << min(max(attempt, 0), 3)
+	own := step/2 + rand.N(step/2)
+	if !cliproxyexecutor.DownstreamWebsocket(ctx) {
+		own += rand.N(step)
+	}
+	wait = max(wait, own)
 	if maxWait > 0 && wait > maxWait {
 		return maxWait
 	}
