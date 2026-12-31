@@ -226,6 +226,8 @@ func TestRenewedCodexTokenKeepsQuotaUntilUsageConfirmsRoom(t *testing.T) {
 	retry := 72 * time.Hour
 	m.MarkResult(ctx, Result{AuthID: id, Provider: "codex", Model: "a", CredentialScope: true, RetryAfter: &retry,
 		Error: &Error{HTTPStatus: 429, Message: `{"error":{"type":"usage_limit_reached"}}`}})
+	m.StartAutoRefresh(ctx, time.Hour)
+	t.Cleanup(m.StopAutoRefresh)
 	if m.RenewRefusedQuotaToken(ctx, id, "other") || m.RenewRefusedQuotaToken(ctx, id, "old") {
 		t.Fatal("renewed with a foreign token or a failing provider")
 	}
@@ -235,6 +237,9 @@ func TestRenewedCodexTokenKeepsQuotaUntilUsageConfirmsRoom(t *testing.T) {
 	}
 	if m.RenewRefusedQuotaToken(ctx, id, "old") {
 		t.Fatal("a replaced token was renewed again")
+	}
+	if err := m.StopAutoRefreshContext(ctx); err != nil || m.RenewRefusedQuotaToken(ctx, id, "new") {
+		t.Fatalf("a renewal started during shutdown (stop: %v)", err)
 	}
 	if got := m.RoutingAvailability(id, time.Now()); got.Status != "blocked" || got.Reason != "credential_quota" {
 		t.Fatalf("renewal alone changed routing: %+v", got)

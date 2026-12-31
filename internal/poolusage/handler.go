@@ -71,7 +71,8 @@ type Handler struct {
 	randMu sync.Mutex
 	rand   *rand.Rand
 
-	cancel context.CancelFunc
+	cancel   context.CancelFunc
+	renewals sync.WaitGroup
 }
 
 type handlerOptions struct {
@@ -172,9 +173,9 @@ type accountState struct {
 	LastAttempt time.Time
 	NextRefresh time.Time
 	Backoff     time.Duration
-	// Refusals counts usage reports refused in a row, and NextRenewal spaces out
-	// token renewals. A successful report clears both.
-	Refusals       int
+	// RefusedToken is the token of the last refused usage report, and NextRenewal
+	// spaces out token renewals. A successful report clears both.
+	RefusedToken   string
 	NextRenewal    time.Time
 	RenewalBackoff time.Duration
 }
@@ -448,31 +449,35 @@ func (h *Handler) refreshDue(ctx context.Context, force bool, providers ...accou
 	}
 }
 
-// renewWaitingAccount renews the refused token of an account that waits out its
-// quota. The next pass sees the new token and reads the usage again.
+// renewWaitingAccount renews the refused token of a Codex account that waits out
+// its quota. A later pass sees the new token and reads the usage again. Claude
+// needs none of this: its tokens last hours, and the scheduled renewal covers
+// waiting accounts too.
 func (h *Handler) renewWaitingAccount(ctx context.Context, rec authAccount, errFetch error) {
 	var status httpStatusError
-	refused := errors.As(errFetch, &status) && status == http.StatusUnauthorized
-	if !h.noteRefusal(rec.Filename, refused) || (rec.Provider != providerCodex && rec.Provider != providerClaude) {
+	refused := errors.As(errFetch, &status) && status == http.StatusUnauthorized && rec.Provider == providerCodex
+	if refused {
+		routing := h.manager.RoutingAvailability(rec.Filename, h.now())
+		refused = routing.Status == "blocked" && routing.Reason == "credential_quota"
+	}
+	if !h.claimRenewal(rec.Filename, rec.Token, refused) {
 		return
 	}
-	if routing := h.manager.RoutingAvailability(rec.Filename, h.now()); routing.Status != "blocked" || routing.Reason != "credential_quota" {
-		return
-	}
-	if !h.claimRenewal(rec.Filename) {
-		return
-	}
-	renewed := h.manager.RenewRefusedQuotaToken(ctx, rec.Filename, rec.Token)
-	index := ""
-	if auth, ok := h.manager.GetByID(rec.Filename); ok && auth != nil {
-		index = auth.EnsureIndex()
-	}
-	log.Infof("[pool-usage] usage of a waiting %s account (index %s) was refused; token renewed: %t", rec.Provider, index, renewed)
+	// A renewal can wait for a file lock or a slow provider; the usage pass goes on.
+	h.renewals.Go(func() {
+		renewed := h.manager.RenewRefusedQuotaToken(ctx, rec.Filename, rec.Token)
+		index := ""
+		if auth, ok := h.manager.GetByID(rec.Filename); ok && auth != nil {
+			index = auth.EnsureIndex()
+		}
+		log.Infof("[pool-usage] usage of a waiting %s account (index %s) was refused; token renewed: %t", rec.Provider, index, renewed)
+	})
 }
 
-// noteRefusal reports whether the usage was refused twice in a row. A refresh
-// token works once, so a passing glitch must not spend it.
-func (h *Handler) noteRefusal(filename string, refused bool) bool {
+// claimRenewal reports whether to renew token now, and books the next attempt.
+// It takes two refusals in a row of the same token while the account waits: a
+// refresh token works once, so a passing glitch must not spend it.
+func (h *Handler) claimRenewal(filename, token string, refused bool) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	st := h.accounts[filename]
@@ -480,19 +485,14 @@ func (h *Handler) noteRefusal(filename string, refused bool) bool {
 		return false
 	}
 	if !refused {
-		st.Refusals = 0
+		st.RefusedToken = ""
 		return false
 	}
-	st.Refusals++
-	return st.Refusals > 1
-}
-
-// claimRenewal reports whether a renewal is due and books the next one.
-func (h *Handler) claimRenewal(filename string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	st := h.accounts[filename]
-	if st == nil || h.now().Before(st.NextRenewal) {
+	if st.RefusedToken != token {
+		st.RefusedToken = token
+		return false
+	}
+	if h.now().Before(st.NextRenewal) {
 		return false
 	}
 	st.RenewalBackoff = min(max(2*st.RenewalBackoff, renewalBackoff), maxRenewalBackoff)
@@ -583,7 +583,7 @@ func (h *Handler) applyRefreshResult(rec authAccount, a account, err error, fetc
 		st.LastError = ""
 		st.Backoff = h.refreshEvery
 		st.NextRefresh = st.LastAttempt.Add(h.refreshEvery)
-		st.Refusals = 0
+		st.RefusedToken = ""
 		st.NextRenewal = time.Time{}
 		st.RenewalBackoff = 0
 		return

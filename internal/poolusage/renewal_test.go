@@ -41,7 +41,7 @@ func TestRefusedUsageRenewsOnlyWaitingAccounts(t *testing.T) {
 		routing        string
 	}{
 		{"plan changed", "codex", true, 401, nil, [4]int{0, 1, 1, 1}, "credential_quota"},
-		{"claude", "claude", true, 401, nil, [4]int{0, 1, 1, 1}, "credential_quota"},
+		{"claude has its scheduled renewal", "claude", true, 401, nil, [4]int{}, "credential_quota"},
 		{"working account", "codex", false, 401, nil, [4]int{}, ""},
 		{"provider error", "codex", true, 500, nil, [4]int{}, "credential_quota"},
 		{"forbidden", "codex", true, 403, nil, [4]int{}, "credential_quota"},
@@ -65,9 +65,12 @@ func TestRefusedUsageRenewsOnlyWaitingAccounts(t *testing.T) {
 				return auth, nil
 			}}
 			m.RegisterExecutor(executor)
-			if _, err := m.Register(ctx, &coreauth.Auth{ID: id, Provider: tc.provider, Metadata: map[string]any{"access_token": "old", "refresh_token": "r", "account_id": "workspace"}}); err != nil {
+			if _, err := m.Register(ctx, &coreauth.Auth{ID: id, Provider: tc.provider, Metadata: map[string]any{"access_token": "old", "refresh_token": "r", "account_id": "workspace",
+				"expired": now.Add(200 * time.Hour).Format(time.RFC3339)}}); err != nil {
 				t.Fatal(err)
 			}
+			m.StartAutoRefresh(ctx, 24*time.Hour)
+			t.Cleanup(m.StopAutoRefresh)
 			registry.GetGlobalRegistry().RegisterClient(id, tc.provider, []*registry.ModelInfo{{ID: "test-model"}})
 			t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(id) })
 			if tc.waiting {
@@ -87,6 +90,7 @@ func TestRefusedUsageRenewsOnlyWaitingAccounts(t *testing.T) {
 			for i, after := range []time.Duration{0, 59 * time.Minute, time.Minute, 119 * time.Minute} {
 				now = now.Add(after)
 				h.refreshDue(ctx, true)
+				h.renewals.Wait()
 				if executor.calls != tc.calls[i] {
 					t.Fatalf("pass %d: %d renewals, want %d", i, executor.calls, tc.calls[i])
 				}
@@ -95,5 +99,19 @@ func TestRefusedUsageRenewsOnlyWaitingAccounts(t *testing.T) {
 				t.Fatalf("routing=%+v, want reason %q", a.Routing, tc.routing)
 			}
 		})
+	}
+}
+
+// Two refusals count only for the same token, and only while the account waits.
+func TestClaimRenewalNeedsTwoRefusalsOfOneToken(t *testing.T) {
+	now := time.Now()
+	h := &Handler{now: func() time.Time { return now }, accounts: map[string]*accountState{"a": {}}}
+	for i, step := range []struct {
+		token         string
+		refused, want bool
+	}{{"A", true, false}, {"B", true, false}, {"B", false, false}, {"B", true, false}, {"B", true, true}, {"B", true, false}} {
+		if got := h.claimRenewal("a", step.token, step.refused); got != step.want {
+			t.Fatalf("step %d: claimed=%t, want %t", i, got, step.want)
+		}
 	}
 }

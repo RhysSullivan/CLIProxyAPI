@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
@@ -49,27 +50,30 @@ func (m *Manager) ReconcileCodexUsage(ctx context.Context, authID, accessToken, 
 	return m.releaseRecoveredQuota(ctx, "codex", authID, accessToken, accountID, startedAt, time.Now())
 }
 
-// RenewRefusedQuotaToken renews the access token of an account that waits out a
-// credential quota, after the provider refused that token for a usage report.
+// RenewRefusedQuotaToken renews the access token of a Codex account that waits out
+// a credential quota, after the provider refused that token for a usage report.
 // Requests renew a refused token, but a waiting account gets none, so without
 // this its usage stays unknown and an early refill or plan change goes unseen.
 //
 // It takes the path of a request that got a 401: one renewal per account at a
-// time, saved before use, and a grant the provider has ended is never sent
-// again. The quota itself stays; only a later usage report can release it.
+// time, and the Codex refresh journal records the grant before it is sent and
+// the new one before it is used, so no grant is sent twice or lost. Other
+// providers have no such journal. The quota itself stays; only a later usage report can release it.
 func (m *Manager) RenewRefusedQuotaToken(ctx context.Context, authID, accessToken string) bool {
 	if m == nil || accessToken == "" {
 		return false
 	}
 	m.mu.Lock()
 	auth := m.auths[authID].Clone()
-	if auth == nil || auth.Disabled || auth.Status == StatusDisabled || auth.RequiresSignIn || hasUnauthorizedAuthFailure(auth) ||
+	// Shutdown clears refreshLoop before it waits for renewals in flight, so none
+	// starts behind its back and a rotated grant is not lost.
+	if m.refreshLoop == nil || auth == nil || !strings.EqualFold(auth.Provider, "codex") || !authHasRefreshCredential(auth) ||
+		auth.Disabled || auth.Status == StatusDisabled || auth.RequiresSignIn || hasUnauthorizedAuthFailure(auth) ||
 		!auth.Quota.Exceeded || auth.Quota.Reason != "credential_quota" || !auth.Quota.NextRecoverAt.After(time.Now()) ||
 		authOuterAccessToken(auth) != accessToken || IsCodexUseSIWC(auth) {
 		m.mu.Unlock()
 		return false
 	}
-	// Shutdown waits for renewals in flight, so a rotated grant is not lost.
 	m.autoRefreshInFlight++
 	if m.autoRefreshIdleCh == nil {
 		m.autoRefreshIdleCh = make(chan struct{})
