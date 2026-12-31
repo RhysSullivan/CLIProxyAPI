@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"math"
 	"testing"
 	"time"
@@ -195,5 +196,60 @@ func TestCodexUsageReleasesOnlyMatchingPlanLimits(t *testing.T) {
 		if got := m.ReconcileCodexUsage(ctx, id, "test-token", "workspace", now); got != want {
 			t.Fatalf("released=%t for %s, want %t", got, message, want)
 		}
+	}
+}
+
+// After a plan change the provider refuses the saved token. The renewal must keep
+// the quota mark and its cause, so that the next usage report can release it.
+func TestRenewedCodexTokenKeepsQuotaUntilUsageConfirmsRoom(t *testing.T) {
+	withQuotaCooldownEnabled(t)
+	ctx := context.Background()
+	const id = "codex-renewal-test.json"
+	fail := true
+	m := NewManager(nil, nil, nil)
+	m.RegisterExecutor(&codexPartialRefreshExecutor{
+		unauthorizedRefreshExecutor: unauthorizedRefreshExecutor{id: "codex"},
+		refresh: func(before *Auth) (*Auth, error) {
+			if fail {
+				return nil, errors.New("synthetic network error")
+			}
+			before.Metadata["access_token"] = "new"
+			return before, nil
+		},
+	})
+	if _, err := m.Register(ctx, &Auth{ID: id, Provider: "codex", Metadata: map[string]any{"access_token": "old", "refresh_token": "grant", "account_id": "workspace",
+		"expired": time.Now().Add(100 * time.Hour).Format(time.RFC3339)}}); err != nil {
+		t.Fatal(err)
+	}
+	registry.GetGlobalRegistry().RegisterClient(id, "codex", []*registry.ModelInfo{{ID: "a"}, {ID: "b"}})
+	t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(id) })
+	retry := 72 * time.Hour
+	m.MarkResult(ctx, Result{AuthID: id, Provider: "codex", Model: "a", CredentialScope: true, RetryAfter: &retry,
+		Error: &Error{HTTPStatus: 429, Message: `{"error":{"type":"usage_limit_reached"}}`}})
+	if m.RenewRefusedQuotaToken(ctx, id, "other") || m.RenewRefusedQuotaToken(ctx, id, "old") {
+		t.Fatal("renewed with a foreign token or a failing provider")
+	}
+	fail = false
+	if !m.RenewRefusedQuotaToken(ctx, id, "old") {
+		t.Fatal("refused token was not renewed")
+	}
+	if m.RenewRefusedQuotaToken(ctx, id, "old") {
+		t.Fatal("a replaced token was renewed again")
+	}
+	if got := m.RoutingAvailability(id, time.Now()); got.Status != "blocked" || got.Reason != "credential_quota" {
+		t.Fatalf("renewal alone changed routing: %+v", got)
+	}
+	m.mu.Lock()
+	m.auths[id].UpdatedAt = time.Now().Add(-10 * time.Minute)
+	inFlight := m.autoRefreshInFlight
+	m.mu.Unlock()
+	if inFlight != 0 {
+		t.Fatalf("%d renewals still counted as in flight", inFlight)
+	}
+	if !m.ReconcileCodexUsage(ctx, id, "new", "workspace", time.Now()) {
+		t.Fatal("confirmed room did not release the renewed account")
+	}
+	if got := m.RoutingAvailability(id, time.Now()); got.Status != "ready" {
+		t.Fatalf("routing=%+v", got)
 	}
 }

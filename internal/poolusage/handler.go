@@ -8,6 +8,7 @@ package poolusage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -37,6 +38,9 @@ const (
 	maxRefreshBackoff        = 30 * time.Minute
 	accountRefreshStagger    = 500 * time.Millisecond
 	accountRefreshJitter     = 500 * time.Millisecond
+	// A renewal that did not help is tried again after this long, then doubled.
+	renewalBackoff    = time.Hour
+	maxRenewalBackoff = 24 * time.Hour
 	// claudeUserAgent mirrors the Claude Code CLI; subscription OAuth tokens
 	// require a Claude-Code-shaped request or the API returns a spurious 429.
 	claudeUserAgent = "claude-cli/2.1.201 (external, cli)"
@@ -168,6 +172,11 @@ type accountState struct {
 	LastAttempt time.Time
 	NextRefresh time.Time
 	Backoff     time.Duration
+	// Refusals counts usage reports refused in a row, and NextRenewal spaces out
+	// token renewals. A successful report clears both.
+	Refusals       int
+	NextRenewal    time.Time
+	RenewalBackoff time.Duration
 }
 
 type account struct {
@@ -418,7 +427,11 @@ func (h *Handler) refreshDue(ctx context.Context, force bool, providers ...accou
 		fetchedAt := h.now().UTC()
 		a, errFetch := h.fetchAccount(ctx, rec, fetchedAt)
 		h.applyRefreshResult(rec, a, errFetch, fetchedAt)
-		if errFetch != nil || h.manager == nil {
+		if h.manager == nil {
+			continue
+		}
+		if errFetch != nil {
+			h.renewWaitingAccount(ctx, rec, errFetch)
 			continue
 		}
 		switch rec.Provider {
@@ -433,6 +446,58 @@ func (h *Handler) refreshDue(ctx context.Context, force bool, providers ...accou
 			})
 		}
 	}
+}
+
+// renewWaitingAccount renews the refused token of an account that waits out its
+// quota. The next pass sees the new token and reads the usage again.
+func (h *Handler) renewWaitingAccount(ctx context.Context, rec authAccount, errFetch error) {
+	var status httpStatusError
+	refused := errors.As(errFetch, &status) && status == http.StatusUnauthorized
+	if !h.noteRefusal(rec.Filename, refused) || (rec.Provider != providerCodex && rec.Provider != providerClaude) {
+		return
+	}
+	if routing := h.manager.RoutingAvailability(rec.Filename, h.now()); routing.Status != "blocked" || routing.Reason != "credential_quota" {
+		return
+	}
+	if !h.claimRenewal(rec.Filename) {
+		return
+	}
+	renewed := h.manager.RenewRefusedQuotaToken(ctx, rec.Filename, rec.Token)
+	index := ""
+	if auth, ok := h.manager.GetByID(rec.Filename); ok && auth != nil {
+		index = auth.EnsureIndex()
+	}
+	log.Infof("[pool-usage] usage of a waiting %s account (index %s) was refused; token renewed: %t", rec.Provider, index, renewed)
+}
+
+// noteRefusal reports whether the usage was refused twice in a row. A refresh
+// token works once, so a passing glitch must not spend it.
+func (h *Handler) noteRefusal(filename string, refused bool) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	st := h.accounts[filename]
+	if st == nil {
+		return false
+	}
+	if !refused {
+		st.Refusals = 0
+		return false
+	}
+	st.Refusals++
+	return st.Refusals > 1
+}
+
+// claimRenewal reports whether a renewal is due and books the next one.
+func (h *Handler) claimRenewal(filename string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	st := h.accounts[filename]
+	if st == nil || h.now().Before(st.NextRenewal) {
+		return false
+	}
+	st.RenewalBackoff = min(max(2*st.RenewalBackoff, renewalBackoff), maxRenewalBackoff)
+	st.NextRenewal = h.now().Add(st.RenewalBackoff)
+	return true
 }
 
 func (h *Handler) syncAccounts(records []authAccount, now time.Time, force bool, providers ...accountProvider) []authAccount {
@@ -518,6 +583,9 @@ func (h *Handler) applyRefreshResult(rec authAccount, a account, err error, fetc
 		st.LastError = ""
 		st.Backoff = h.refreshEvery
 		st.NextRefresh = st.LastAttempt.Add(h.refreshEvery)
+		st.Refusals = 0
+		st.NextRenewal = time.Time{}
+		st.RenewalBackoff = 0
 		return
 	}
 	st.LastError = err.Error()
@@ -885,10 +953,14 @@ func (h *Handler) do(req *http.Request) ([]byte, error) {
 		return nil, err
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, fmt.Errorf("http %d", resp.StatusCode)
+		return nil, httpStatusError(resp.StatusCode)
 	}
 	return body, nil
 }
+
+type httpStatusError int
+
+func (e httpStatusError) Error() string { return fmt.Sprintf("http %d", int(e)) }
 
 func joinURLPath(base, p string) string {
 	return strings.TrimRight(base, "/") + "/" + strings.TrimLeft(path.Clean("/"+p), "/")

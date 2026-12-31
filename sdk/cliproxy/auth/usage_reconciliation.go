@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"math"
+	"net/http"
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
@@ -46,6 +47,37 @@ func (m *Manager) ReconcileCodexUsage(ctx context.Context, authID, accessToken, 
 		return false
 	}
 	return m.releaseRecoveredQuota(ctx, "codex", authID, accessToken, accountID, startedAt, time.Now())
+}
+
+// RenewRefusedQuotaToken renews the access token of an account that waits out a
+// credential quota, after the provider refused that token for a usage report.
+// Requests renew a refused token, but a waiting account gets none, so without
+// this its usage stays unknown and an early refill or plan change goes unseen.
+//
+// It takes the path of a request that got a 401: one renewal per account at a
+// time, saved before use, and a grant the provider has ended is never sent
+// again. The quota itself stays; only a later usage report can release it.
+func (m *Manager) RenewRefusedQuotaToken(ctx context.Context, authID, accessToken string) bool {
+	if m == nil || accessToken == "" {
+		return false
+	}
+	m.mu.Lock()
+	auth := m.auths[authID].Clone()
+	if auth == nil || auth.Disabled || auth.Status == StatusDisabled || auth.RequiresSignIn || hasUnauthorizedAuthFailure(auth) ||
+		!auth.Quota.Exceeded || auth.Quota.Reason != "credential_quota" || !auth.Quota.NextRecoverAt.After(time.Now()) ||
+		authOuterAccessToken(auth) != accessToken || IsCodexUseSIWC(auth) {
+		m.mu.Unlock()
+		return false
+	}
+	// Shutdown waits for renewals in flight, so a rotated grant is not lost.
+	m.autoRefreshInFlight++
+	if m.autoRefreshIdleCh == nil {
+		m.autoRefreshIdleCh = make(chan struct{})
+	}
+	m.mu.Unlock()
+	defer m.finishAutoRefreshInFlight()
+	_, renewed := m.RefreshAfterUnauthorized(ctx, auth, &Error{HTTPStatus: http.StatusUnauthorized, Message: "usage report refused"}, false)
+	return renewed
 }
 
 // Billing and Subscription Sharing failures also produce credential-scoped

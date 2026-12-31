@@ -2661,6 +2661,11 @@ func (m *Manager) recordRefreshFailure(ctx context.Context, id string, base *Aut
 		}
 		current.Generation++
 		current.UpdatedAt = now
+		var quotaCause *Error
+		if current.Quota.Exceeded && current.Quota.Reason == "credential_quota" && current.Quota.NextRecoverAt.After(now) &&
+			current.LastError != nil && current.LastError.HTTPStatus == http.StatusTooManyRequests {
+			quotaCause = current.LastError
+		}
 		current.LastError = refreshErrorFromError(err)
 		tosViolationRefresh = isTOSViolationResultError(current.LastError) || isTOSViolationResultError(sanitizedRefreshErr)
 		if tosViolationRefresh {
@@ -2873,6 +2878,12 @@ func (m *Manager) recordRefreshFailure(ctx context.Context, id string, base *Aut
 					current.NextRefreshAfter = retryAt
 				}
 			}
+		}
+		// A renewal that failed for now must not replace the reason an account waits
+		// out its quota: usage recovery checks it. RefreshError keeps the failure.
+		if quotaCause != nil && shouldReschedule && !isDisabled && !terminalRefresh && !invalidGrant && !unauthorized &&
+			!tosViolationRefresh && !accountOnHoldRefresh && current.LastError.Code != "refresh_outcome_unknown" {
+			current.LastError = quotaCause
 		}
 		m.auths[id] = current
 		if shouldUnschedule || tosViolationRefresh || accountOnHoldRefresh || hasUnauthorizedAuthFailure(current) || (current.LastError != nil && current.LastError.Code == "refresh_outcome_unknown" && current.Unavailable) {
