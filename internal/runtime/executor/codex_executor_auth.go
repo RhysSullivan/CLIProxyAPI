@@ -485,11 +485,12 @@ func (e *CodexExecutor) refreshLocked(ctx context.Context, auth *cliproxyauth.Au
 		}
 		return nil, fmt.Errorf("codex executor: refresh failed")
 	}
+	// The errors can quote the provider's whole answer; the patch below carries them.
 	if outerErr != nil {
-		log.Warnf("codex executor: SIWC token refreshed but outer token refresh failed for %s: %v", auth.ID, outerErr)
+		log.Warnf("codex executor: SIWC token refreshed but outer token refresh failed for account index %s", auth.EnsureIndex())
 	}
 	if siwcErr != nil {
-		log.Warnf("codex executor: outer token refreshed but SIWC token refresh failed for %s: %v", auth.ID, siwcErr)
+		log.Warnf("codex executor: outer token refreshed but SIWC token refresh failed for account index %s", auth.EnsureIndex())
 	}
 
 	patch := codexauth.NewCredentialRefreshPatchWithDiskBaseline(beforeRefresh.Metadata, diskBaseline, auth.Metadata, outerRefreshed || diskRotatedOuter, siwcRefreshed || diskRotatedSIWC)

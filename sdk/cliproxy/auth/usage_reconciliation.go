@@ -59,7 +59,8 @@ func (m *Manager) ReconcileCodexUsage(ctx context.Context, authID, accessToken, 
 // time, and the Codex refresh journal records the grant before it is sent and
 // the new one before it is used, so no grant is sent twice or lost. Other
 // providers have no such journal, and an account with a second, nested sign-in
-// (siwc) is left out so that its grant is not spent along. The quota itself stays; only a later usage report can release it.
+// (siwc) is left out so that its grant is not spent along. The quota itself
+// stays; only a later usage report can release it.
 func (m *Manager) RenewRefusedQuotaToken(ctx context.Context, authID, accessToken string) bool {
 	if m == nil || accessToken == "" {
 		return false
