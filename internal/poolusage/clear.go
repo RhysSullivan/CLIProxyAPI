@@ -64,13 +64,13 @@ func (h *Handler) serveClear(ctx context.Context, path string) error {
 				time.Sleep(time.Second)
 				continue
 			}
-			h.answerClear(ctx, conn)
+			h.answerClear(ctx, path, conn)
 		}
 	}()
 	return nil
 }
 
-func (h *Handler) answerClear(ctx context.Context, conn net.Conn) {
+func (h *Handler) answerClear(ctx context.Context, socket string, conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(clearDeadline))
 	line, err := bufio.NewReader(io.LimitReader(conn, clearRequestLimit)).ReadString('\n')
@@ -78,21 +78,18 @@ func (h *Handler) answerClear(ctx context.Context, conn net.Conn) {
 		return
 	}
 	index, who, _ := strings.Cut(strings.TrimSpace(line), " ")
-	_, _ = fmt.Fprintln(conn, h.clearEmptyMark(ctx, index, who))
+	_, _ = fmt.Fprintln(conn, h.clearEmptyMark(ctx, socket, index, who))
 }
 
-// clearEmptyMark logs every use, also a refused one.
-func (h *Handler) clearEmptyMark(ctx context.Context, index, who string) string {
-	who = strings.Map(func(r rune) rune {
+// clearEmptyMark logs every request, also a refused one.
+func (h *Handler) clearEmptyMark(ctx context.Context, socket, index, who string) string {
+	who = strings.TrimSpace(strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune(" .:_%-", r) {
 			return r
 		}
 		return -1
-	}, who)
-	if strings.TrimSpace(who) == "" {
-		return "refused: say who asks"
-	}
-	id, provider := "", ""
+	}, who))
+	id, provider := "", "unknown"
 	h.mu.RLock()
 	for filename, st := range h.accounts {
 		if index != "" && h.accountIndex(filename) == index {
@@ -100,27 +97,36 @@ func (h *Handler) clearEmptyMark(ctx context.Context, index, who string) string 
 		}
 	}
 	h.mu.RUnlock()
-	if id == "" {
-		log.Warnf("[pool-usage] empty mark not cleared: unknown account, asked by %s", who)
-		return "refused: no such account"
-	}
-	h.mu.Lock()
-	st := h.accounts[id]
-	early := st == nil || h.now().Before(st.NextClear)
-	h.mu.Unlock()
-	answer := "cleared"
+	answer := ""
 	switch {
-	case early:
-		answer = "refused: cleared less than 10 minutes ago"
-	case !h.manager.ReleaseWaitingAccount(ctx, id):
-		answer = "refused: not marked as empty, or blocked for another reason"
+	case who == "":
+		who, answer = "nobody named", "refused: say who asks"
+	case id == "":
+		answer = "refused: no such account"
 	default:
-		h.mu.Lock()
-		if st = h.accounts[id]; st != nil {
-			st.NextClear = h.now().Add(clearSpacing)
-		}
-		h.mu.Unlock()
+		answer = h.releaseSpaced(ctx, id, socket+"."+index)
+	}
+	if strings.Trim(index, "0123456789abcdef") != "" || index == "" || len(index) > 64 {
+		index = "invalid"
 	}
 	log.Infof("[pool-usage] empty mark of the %s account with index %s: %s, asked by %s", provider, index, answer, who)
 	return answer
+}
+
+// releaseSpaced keeps the time of the last clear as the age of a file next to the
+// socket, so that a restart of the proxy does not shorten the spacing.
+func (h *Handler) releaseSpaced(ctx context.Context, id, stamp string) string {
+	if info, err := os.Stat(stamp); err == nil && h.now().Sub(info.ModTime()) < clearSpacing {
+		return "refused: cleared less than 10 minutes ago"
+	}
+	now := h.now()
+	if err := errors.Join(os.WriteFile(stamp, nil, 0o600), os.Chtimes(stamp, now, now)); err != nil {
+		log.Errorf("[pool-usage] note the time of a cleared mark: %v", err)
+		return "refused: the proxy cannot note the time"
+	}
+	if !h.manager.ReleaseWaitingAccount(ctx, id) {
+		_ = os.Remove(stamp)
+		return "refused: not marked as empty, or blocked for another reason"
+	}
+	return "cleared"
 }

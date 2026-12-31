@@ -47,6 +47,11 @@ func TestClearSocketOnlyEndsTheEmptyMarkOfAListedAccount(t *testing.T) {
 	add("empty", park)
 	add("other", park)
 	add("working", func(string) {})
+	add("billing", func(id string) {
+		retry := 72 * time.Hour
+		m.MarkResult(ctx, coreauth.Result{AuthID: id, Provider: "codex", Model: "test-model", CredentialScope: true, RetryAfter: &retry,
+			Error: &coreauth.Error{HTTPStatus: 429, Message: `{"error":{"type":"insufficient_quota"}}`}})
+	})
 	add("signedout", func(id string) {
 		park(id)
 		m.MarkResult(ctx, coreauth.Result{AuthID: id, Provider: "codex", Model: "test-model", CredentialScope: true,
@@ -116,6 +121,7 @@ func TestClearSocketOnlyEndsTheEmptyMarkOfAListedAccount(t *testing.T) {
 		{"nonsense me\n", "refused: no such account"},
 		{"codex-empty@example.test.json me\n", "refused: no such account"},
 		{index["working"] + " me\n", "refused: not marked as empty, or blocked for another reason"},
+		{index["billing"] + " me\n", "refused: not marked as empty, or blocked for another reason"},
 		{index["signedout"] + " me\n", "refused: not marked as empty, or blocked for another reason"},
 	} {
 		if got := ask(step.line); got != step.want {
@@ -132,8 +138,21 @@ func TestClearSocketOnlyEndsTheEmptyMarkOfAListedAccount(t *testing.T) {
 		t.Fatalf("empty=%s other=%s", status("empty"), status("other"))
 	}
 	park("codex-empty@example.test.json")
+	h = newHandler(dir, handlerOptions{manager: m, now: func() time.Time { return now }}) // a restart keeps the spacing
+	if err = h.serveClear(ctx, path); err != nil {
+		t.Fatal(err)
+	}
 	if got := ask(index["empty"] + " me\n"); !strings.Contains(got, "less than 10 minutes ago") || status("empty") != "blocked" {
 		t.Fatalf("%q, status %s", got, status("empty"))
+	}
+	now = now.Add(10 * time.Minute)
+	if got := ask(index["empty"] + " me\n"); got != "cleared" {
+		t.Fatal(got)
+	}
+	for _, want := range []string{"index " + index["empty"] + ": refused: say who asks, asked by nobody named", "index invalid: refused: no such account, asked by me"} {
+		if !strings.Contains(logged.String(), want) {
+			t.Fatalf("not logged: %s", want)
+		}
 	}
 	if text := logged.String(); !strings.Contains(text, "account with index "+index["empty"]+": cleared, asked by host thread:1%3A me") || strings.Contains(text, "@") {
 		t.Fatalf("log: %s", text)

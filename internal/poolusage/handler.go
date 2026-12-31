@@ -183,8 +183,6 @@ type accountState struct {
 	RefusedToken   string
 	NextRenewal    time.Time
 	RenewalBackoff time.Duration
-	// NextClear spaces out marks cleared by hand.
-	NextClear time.Time
 }
 
 type account struct {

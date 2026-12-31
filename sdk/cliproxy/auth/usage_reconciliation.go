@@ -132,7 +132,8 @@ func (m *Manager) releaseRecoveredQuota(ctx context.Context, provider, authID, a
 
 // ReleaseWaitingAccount ends the credential quota of a Codex or Claude account by
 // hand. It changes nothing else and asks no provider: if the account is really
-// empty, its next request parks it again.
+// empty, its next request parks it again. Like a usage report, it leaves Codex
+// blocks for billing or subscription sharing alone.
 func (m *Manager) ReleaseWaitingAccount(ctx context.Context, authID string) bool {
 	if m == nil || authID == "" {
 		return false
@@ -144,6 +145,7 @@ func (m *Manager) ReleaseWaitingAccount(ctx context.Context, authID string) bool
 	auth := m.auths[authID]
 	if auth == nil || (auth.Provider != "codex" && auth.Provider != "claude") || auth.Disabled || auth.Status == StatusDisabled ||
 		auth.RequiresSignIn || hasUnauthorizedAuthFailure(auth) || (auth.LastError != nil && auth.LastError.HTTPStatus != http.StatusTooManyRequests) ||
+		(auth.Provider == "codex" && !codexPlanLimit(auth.LastError)) ||
 		!auth.Quota.Exceeded || auth.Quota.Reason != "credential_quota" || !auth.Quota.NextRecoverAt.After(now) {
 		m.mu.Unlock()
 		return false
