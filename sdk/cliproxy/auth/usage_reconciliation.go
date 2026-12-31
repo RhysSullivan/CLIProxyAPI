@@ -126,6 +126,35 @@ func (m *Manager) releaseRecoveredQuota(ctx context.Context, provider, authID, a
 		m.mu.Unlock()
 		return false
 	}
+	m.releaseQuotaAndUnlock(ctx, auth, now, releaseMutation)
+	return true
+}
+
+// ReleaseWaitingAccount ends the credential quota of a Codex or Claude account by
+// hand. It changes nothing else and asks no provider: if the account is really
+// empty, its next request parks it again.
+func (m *Manager) ReleaseWaitingAccount(ctx context.Context, authID string) bool {
+	if m == nil || authID == "" {
+		return false
+	}
+	now := time.Now()
+	releaseMutation := m.lockAuthMutation(authID)
+	defer releaseMutation()
+	m.mu.Lock()
+	auth := m.auths[authID]
+	if auth == nil || (auth.Provider != "codex" && auth.Provider != "claude") || auth.Disabled || auth.Status == StatusDisabled ||
+		auth.RequiresSignIn || hasUnauthorizedAuthFailure(auth) || (auth.LastError != nil && auth.LastError.HTTPStatus != http.StatusTooManyRequests) ||
+		!auth.Quota.Exceeded || auth.Quota.Reason != "credential_quota" || !auth.Quota.NextRecoverAt.After(now) {
+		m.mu.Unlock()
+		return false
+	}
+	m.releaseQuotaAndUnlock(ctx, auth, now, releaseMutation)
+	return true
+}
+
+// releaseQuotaAndUnlock ends auth's credential quota and publishes the change.
+// The caller holds m.mu and the account's mutation lock; both are released here.
+func (m *Manager) releaseQuotaAndUnlock(ctx context.Context, auth *Auth, now time.Time, releaseMutation func()) {
 	applyCooldownFields(&auth.Quota, QuotaState{})
 	for _, state := range auth.ModelStates {
 		if state == nil || (!state.credentialQuotaPropagated && state.Quota.Reason != "credential_quota") {
@@ -156,7 +185,6 @@ func (m *Manager) releaseRecoveredQuota(ctx context.Context, provider, authID, a
 		m.scheduleAuthRegistryProjectionResync(snapshot)
 	}
 	m.persistCooldownStates(ctx)
-	return true
 }
 
 // claudeSessionHasCapacity accepts a reported five-hour utilization below the

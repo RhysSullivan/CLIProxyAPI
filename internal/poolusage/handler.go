@@ -141,6 +141,11 @@ func newHandler(authDir string, opts handlerOptions) *Handler {
 	if opts.startLoop {
 		go h.refreshLoop(ctx, providerClaude, providerCodex)
 		go h.refreshLoop(ctx, providerAntigravity)
+		if path := strings.TrimSpace(os.Getenv("POOL_CLEAR_SOCKET")); path != "" && opts.manager != nil {
+			if err := h.serveClear(ctx, path); err != nil {
+				log.Errorf("[pool-usage] clearing an empty mark by hand is off: %v", err)
+			}
+		}
 	}
 	return h
 }
@@ -178,6 +183,8 @@ type accountState struct {
 	RefusedToken   string
 	NextRenewal    time.Time
 	RenewalBackoff time.Duration
+	// NextClear spaces out marks cleared by hand.
+	NextClear time.Time
 }
 
 type account struct {
@@ -187,6 +194,7 @@ type account struct {
 	fiveHourIdle           bool
 	codexPlan              coreauth.CodexPlanUsage
 	Routing                *coreauth.RoutingAvailability `json:"routing,omitempty"`
+	Index                  string                        `json:"index,omitempty"`
 	Provider               string                        `json:"provider"`
 	Email                  string                        `json:"email"`
 	Tier                   string                        `json:"tier,omitempty"`
@@ -254,8 +262,18 @@ func (h *Handler) Handle(c *gin.Context) {
 	for i := range accounts {
 		routing := h.manager.RoutingAvailability(accounts[i].authID, h.now())
 		accounts[i].Routing = &routing
+		accounts[i].Index = h.accountIndex(accounts[i].authID)
 	}
 	c.JSON(http.StatusOK, gin.H{"now": h.now().UTC(), "accounts": accounts})
+}
+
+// accountIndex returns the account's stable index, which names it without its email.
+func (h *Handler) accountIndex(filename string) string {
+	if h.manager == nil {
+		return ""
+	}
+	auth, _ := h.manager.GetByID(filename)
+	return auth.EnsureIndex()
 }
 
 // Snapshot returns cached account usage rows sorted by email.
@@ -466,11 +484,7 @@ func (h *Handler) renewWaitingAccount(ctx context.Context, rec authAccount, errF
 	// A renewal can wait for a file lock or a slow provider; the usage pass goes on.
 	h.renewals.Go(func() {
 		renewed := h.manager.RenewRefusedQuotaToken(ctx, rec.Filename, rec.Token)
-		index := ""
-		if auth, ok := h.manager.GetByID(rec.Filename); ok && auth != nil {
-			index = auth.EnsureIndex()
-		}
-		log.Infof("[pool-usage] usage of a waiting %s account (index %s) was refused; token renewed: %t", rec.Provider, index, renewed)
+		log.Infof("[pool-usage] usage of a waiting %s account (index %s) was refused; token renewed: %t", rec.Provider, h.accountIndex(rec.Filename), renewed)
 	})
 }
 
