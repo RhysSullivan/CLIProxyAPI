@@ -384,7 +384,7 @@ func (o *CodexAuth) RefreshSIWCTokensWithRetry(ctx context.Context, refreshToken
 			return nil, errRefresh
 		}
 		if isNonRetryableRefreshErr(errRefresh) {
-			log.Warnf("SIWC token refresh attempt %d failed with non-retryable error: %v", attempt+1, errRefresh)
+			log.Warnf("SIWC token refresh attempt %d failed with non-retryable error: %s", attempt+1, nonRetryableRefreshReason(errRefresh))
 			return nil, errRefresh
 		}
 		lastErr = errRefresh
