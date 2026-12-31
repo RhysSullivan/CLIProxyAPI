@@ -241,6 +241,11 @@ func TestRenewedCodexTokenKeepsQuotaUntilUsageConfirmsRoom(t *testing.T) {
 	}
 	m.mu.Lock()
 	m.auths[id].Metadata["refresh_token"] = "grant"
+	m.mu.Unlock()
+	if m.RenewRefusedQuotaToken(ctx, id, "old") {
+		t.Fatal("renewed an account with a nested sign-in")
+	}
+	m.mu.Lock()
 	delete(m.auths[id].Metadata, "siwc")
 	m.mu.Unlock()
 	if !m.RenewRefusedQuotaToken(ctx, id, "old") {

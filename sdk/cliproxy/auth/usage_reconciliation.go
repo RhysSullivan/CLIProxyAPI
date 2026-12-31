@@ -58,7 +58,8 @@ func (m *Manager) ReconcileCodexUsage(ctx context.Context, authID, accessToken, 
 // It takes the path of a request that got a 401: one renewal per account at a
 // time, and the Codex refresh journal records the grant before it is sent and
 // the new one before it is used, so no grant is sent twice or lost. Other
-// providers have no such journal. The quota itself stays; only a later usage report can release it.
+// providers have no such journal, and an account with a second, nested sign-in
+// (siwc) is left out so that its grant is not spent along. The quota itself stays; only a later usage report can release it.
 func (m *Manager) RenewRefusedQuotaToken(ctx context.Context, authID, accessToken string) bool {
 	if m == nil || accessToken == "" {
 		return false
@@ -70,7 +71,7 @@ func (m *Manager) RenewRefusedQuotaToken(ctx context.Context, authID, accessToke
 	if m.refreshLoop == nil || auth == nil || !strings.EqualFold(auth.Provider, "codex") || authMetadataString(auth, "refresh_token") == "" ||
 		auth.Disabled || auth.Status == StatusDisabled || auth.RequiresSignIn || hasUnauthorizedAuthFailure(auth) ||
 		!auth.Quota.Exceeded || auth.Quota.Reason != "credential_quota" || !auth.Quota.NextRecoverAt.After(time.Now()) ||
-		authOuterAccessToken(auth) != accessToken || IsCodexUseSIWC(auth) {
+		authOuterAccessToken(auth) != accessToken || auth.Metadata["siwc"] != nil {
 		m.mu.Unlock()
 		return false
 	}
