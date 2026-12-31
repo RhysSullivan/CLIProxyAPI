@@ -363,7 +363,8 @@ func (o *CodexAuth) RefreshTokensWithRetry(ctx context.Context, refreshToken str
 			return nil, err
 		}
 		if isNonRetryableRefreshErr(err) {
-			log.Warnf("Token refresh attempt %d failed with non-retryable error: %v", attempt+1, err)
+			// Only the reason: the error can quote the provider's whole answer.
+			log.Warnf("Token refresh attempt %d failed with non-retryable error: %s", attempt+1, nonRetryableRefreshReason(err))
 			return nil, err
 		}
 
@@ -374,12 +375,15 @@ func (o *CodexAuth) RefreshTokensWithRetry(ctx context.Context, refreshToken str
 	return nil, fmt.Errorf("token refresh failed after %d attempts: %w", maxRetries, lastErr)
 }
 
-func isNonRetryableRefreshErr(err error) bool {
+func isNonRetryableRefreshErr(err error) bool { return nonRetryableRefreshReason(err) != "" }
+
+// nonRetryableRefreshReason names why a renewal must not be repeated, or "" if it may be.
+func nonRetryableRefreshReason(err error) string {
 	if err == nil || IsRefreshPreSendError(err) {
-		return false
+		return ""
 	}
 	if IsRefreshOutcomeUnknown(err) {
-		return true
+		return "refresh_outcome_unknown"
 	}
 	raw := strings.ToLower(err.Error())
 	for _, token := range []string{
@@ -394,10 +398,10 @@ func isNonRetryableRefreshErr(err error) bool {
 		"request failed (401)",
 	} {
 		if strings.Contains(raw, token) {
-			return true
+			return token
 		}
 	}
-	return false
+	return ""
 }
 
 // UpdateTokenStorage updates an existing CodexTokenStorage with new token data.

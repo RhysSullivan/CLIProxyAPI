@@ -232,6 +232,17 @@ func TestRenewedCodexTokenKeepsQuotaUntilUsageConfirmsRoom(t *testing.T) {
 		t.Fatal("renewed with a foreign token or a failing provider")
 	}
 	fail = false
+	m.mu.Lock()
+	delete(m.auths[id].Metadata, "refresh_token")
+	m.auths[id].Metadata["siwc"] = map[string]any{"refresh_token": "nested"}
+	m.mu.Unlock()
+	if m.RenewRefusedQuotaToken(ctx, id, "old") {
+		t.Fatal("renewed without a refresh token of its own")
+	}
+	m.mu.Lock()
+	m.auths[id].Metadata["refresh_token"] = "grant"
+	delete(m.auths[id].Metadata, "siwc")
+	m.mu.Unlock()
 	if !m.RenewRefusedQuotaToken(ctx, id, "old") {
 		t.Fatal("refused token was not renewed")
 	}

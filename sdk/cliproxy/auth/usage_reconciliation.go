@@ -67,7 +67,7 @@ func (m *Manager) RenewRefusedQuotaToken(ctx context.Context, authID, accessToke
 	auth := m.auths[authID].Clone()
 	// Shutdown clears refreshLoop before it waits for renewals in flight, so none
 	// starts behind its back and a rotated grant is not lost.
-	if m.refreshLoop == nil || auth == nil || !strings.EqualFold(auth.Provider, "codex") || !authHasRefreshCredential(auth) ||
+	if m.refreshLoop == nil || auth == nil || !strings.EqualFold(auth.Provider, "codex") || authMetadataString(auth, "refresh_token") == "" ||
 		auth.Disabled || auth.Status == StatusDisabled || auth.RequiresSignIn || hasUnauthorizedAuthFailure(auth) ||
 		!auth.Quota.Exceeded || auth.Quota.Reason != "credential_quota" || !auth.Quota.NextRecoverAt.After(time.Now()) ||
 		authOuterAccessToken(auth) != accessToken || IsCodexUseSIWC(auth) {
