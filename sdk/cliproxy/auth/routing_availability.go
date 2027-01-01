@@ -47,6 +47,8 @@ func (m *Manager) RoutingAvailability(authID string, now time.Time) RoutingAvail
 				row.Reason = "sign_in_required"
 			case auth.Quota.Exceeded && auth.Quota.Reason == "credential_quota" && auth.Quota.NextRecoverAt.After(now):
 				row.Reason = "credential_quota"
+			case isHeld(auth, now):
+				row.Reason = heldReason
 			case !retryAt.IsZero():
 				row.Reason = "model_cooldown"
 			default:

@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,12 +23,17 @@ const (
 	clearSpacing = 10 * time.Minute
 )
 
-// serveClear opens a Unix socket that can do one thing: end the empty mark
-// (credential quota) of one listed account. It is off unless POOL_CLEAR_SOCKET
-// names a path in a directory that only the proxy's own user can enter.
+// serveClear opens a Unix socket that can end the empty mark (credential quota)
+// of one listed account, or hold one Codex account until a fixed time. It is off
+// unless POOL_CLEAR_SOCKET names a path in a directory that only the proxy's own
+// user can enter.
 //
-// A request is one line, "INDEX WHO", with the account's index from /pool/usage
-// and the caller's name for the log. The answer is one line.
+// A request is one line, with the account's index from /pool/usage and the
+// caller's name for the log. The answer is one line.
+//
+//	INDEX WHO             ends an empty mark
+//	hold UNTIL INDEX WHO  new work goes elsewhere until UNTIL (Unix seconds)
+//	hold 0 INDEX WHO      ends a hold
 func (h *Handler) serveClear(ctx context.Context, path string) error {
 	dir, err := os.Stat(filepath.Dir(path))
 	if err != nil {
@@ -77,12 +83,34 @@ func (h *Handler) answerClear(ctx context.Context, socket string, conn net.Conn)
 	if err != nil {
 		return
 	}
-	index, who, _ := strings.Cut(strings.TrimSpace(line), " ")
-	_, _ = fmt.Fprintln(conn, h.clearEmptyMark(ctx, socket, index, who))
+	line = strings.TrimSpace(line)
+	change := func(id, index string) string { return h.releaseSpaced(ctx, id, socket+"."+index) }
+	if rest, isHold := strings.CutPrefix(line, "hold "); isHold {
+		at, rest, _ := strings.Cut(rest, " ")
+		seconds, errParse := strconv.ParseInt(at, 10, 64)
+		if errParse != nil {
+			_, _ = fmt.Fprintln(conn, "refused: no time")
+			return
+		}
+		line, change = rest, func(id, _ string) string { return h.hold(id, seconds) }
+	}
+	index, who, _ := strings.Cut(line, " ")
+	_, _ = fmt.Fprintln(conn, h.changeMark(index, who, change))
 }
 
-// clearEmptyMark logs every request, also a refused one.
-func (h *Handler) clearEmptyMark(ctx context.Context, socket, index, who string) string {
+func (h *Handler) hold(id string, until int64) string {
+	switch {
+	case until != 0:
+		return h.manager.HoldAccount(id, time.Unix(until, 0))
+	case h.manager.EndHold(id):
+		return "hold ended"
+	}
+	return "no hold"
+}
+
+// changeMark applies change to the account with that index. It logs every request,
+// also a refused one.
+func (h *Handler) changeMark(index, who string, change func(id, index string) string) string {
 	who = strings.TrimSpace(strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune(" .:_%-", r) {
 			return r
@@ -104,12 +132,12 @@ func (h *Handler) clearEmptyMark(ctx context.Context, socket, index, who string)
 	case id == "":
 		answer = "refused: no such account"
 	default:
-		answer = h.releaseSpaced(ctx, id, socket+"."+index)
+		answer = change(id, index)
 	}
 	if strings.Trim(index, "0123456789abcdef") != "" || index == "" || len(index) > 64 {
 		index = "invalid"
 	}
-	log.Infof("[pool-usage] empty mark of the %s account with index %s: %s, asked by %s", provider, index, answer, who)
+	log.Infof("[pool-usage] mark of the %s account with index %s: %s, asked by %s", provider, index, answer, who)
 	return answer
 }
 

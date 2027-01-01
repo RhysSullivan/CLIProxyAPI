@@ -941,6 +941,9 @@ func isQuotaCooldownBlock(auth *Auth, checkModel string, now time.Time) bool {
 	if auth == nil {
 		return false
 	}
+	if isHeld(auth, now) {
+		return true
+	}
 	if !auth.credentialRetryAfter.IsZero() && auth.credentialRetryAfter.After(now) {
 		return false
 	}

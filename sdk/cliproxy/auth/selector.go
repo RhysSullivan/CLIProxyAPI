@@ -1266,6 +1266,11 @@ func isAuthBlockedForModelForRequest(ctx context.Context, auth *Auth, model stri
 }
 
 func isAuthBlockedForModelWithOptions(ctx context.Context, auth *Auth, model string, now time.Time, ignoreTokenExpiry bool, clientHeaders ...http.Header) (bool, blockReason, time.Time) {
+	blocked, reason, next := isAuthStateBlockedForModel(ctx, auth, model, now, ignoreTokenExpiry, clientHeaders...)
+	return withHold(auth, now, blocked, reason, next)
+}
+
+func isAuthStateBlockedForModel(ctx context.Context, auth *Auth, model string, now time.Time, ignoreTokenExpiry bool, clientHeaders ...http.Header) (bool, blockReason, time.Time) {
 	if auth == nil {
 		return true, blockReasonOther, time.Time{}
 	}
@@ -1588,7 +1593,7 @@ func isAuthBlockedByQuotaOrAuthForModelForRequest(ctx context.Context, auth *Aut
 	if auth == nil {
 		return true
 	}
-	if auth.Disabled || auth.Status == StatusDisabled {
+	if auth.Disabled || auth.Status == StatusDisabled || isHeld(auth, now) {
 		return true
 	}
 	if codexRefreshMissingAccessForRequest(ctx, auth, clientHeaders...) {

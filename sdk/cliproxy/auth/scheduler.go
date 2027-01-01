@@ -1088,7 +1088,7 @@ func isCredentialBlocked(auth *Auth, supportedModelCount int, now time.Time) boo
 	if auth == nil {
 		return true
 	}
-	if auth.Disabled || auth.Status == StatusDisabled {
+	if auth.Disabled || auth.Status == StatusDisabled || isHeld(auth, now) {
 		return true
 	}
 	if hasUnauthorizedAuthFailure(auth) {

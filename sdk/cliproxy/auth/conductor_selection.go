@@ -1792,7 +1792,7 @@ func retryRoundAvailabilityForAuthForRequest(ctx context.Context, auth *Auth, mo
 	if !blocked {
 		return true, time.Time{}
 	}
-	if auth == nil || next.IsZero() || reason == blockReasonDisabled {
+	if auth == nil || next.IsZero() || reason == blockReasonDisabled || isHeld(auth, now) {
 		return false, time.Time{}
 	}
 	if auth.Quota.Exceeded && auth.Quota.Reason == "credential_quota" && auth.Quota.NextRecoverAt.After(now) {
